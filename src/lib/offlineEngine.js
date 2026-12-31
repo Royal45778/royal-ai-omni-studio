@@ -23,11 +23,11 @@ export function generateOfflineReply({ userMessage = '', settings = {} }) {
   }
 
   if (/code|bug|react|js|python|api|firebase|database/.test(msg)) {
-    return `Abhi main **OFFLINE ASSISTANT** fallback mode mein hoon. Real coding & debugging responses ke liye **Settings → AI Providers (ROYAL AI Provider Center)** mein apna Node.js backend URL set karo. Tab tak apna exact error stacktrace ya goal likho, main structured checklist bana deta hoon.`;
+    return `Abhi main **OFFLINE ASSISTANT** fallback mode mein hoon. Real coding & debugging responses ke liye **Settings → AI Providers** mein apni API key paste karo (100% direct browser mode, koi backend zaroori nahi). Tab tak apna exact error ya goal likho, main structured checklist bana deta hoon.`;
   }
 
   if (/secret|hidden|dev|developer|setting|theme|lock|provider/.test(msg)) {
-    return `Sidebar mein **Settings** kholo:\n- **AI Providers**: ROYAL AI Provider Center (provider, model, backend URL, temperature, test connection)\n- **All (100)**: 100 live persistent controls\n- **Secret Vault**: passcode lock & export kill-switch\n- **Dev Console**: live logs, storage stats & wipe`;
+    return `Sidebar mein **Settings** kholo:\n- **AI Providers**: ROYAL AI Provider Center (direct browser mode, provider, model, temperature, test connection)\n- **All (100)**: 100 live persistent controls\n- **Secret Vault**: passcode lock & export kill-switch\n- **Dev Console**: live logs, storage stats & wipe`;
   }
 
   if (/cloud|login|google|sync|backup|save/.test(msg)) {
@@ -35,7 +35,7 @@ export function generateOfflineReply({ userMessage = '', settings = {} }) {
   }
 
   return pick([
-    `*(Offline fallback)* Tumhara prompt mil gaya: *"${raw.slice(0, 140)}${raw.length > 140 ? '…' : ''}"*\n\nIs message ka live LLM answer pane ke liye **Settings → AI Providers** mein apna Node.js backend HTTPS URL connect karo.`,
-    `*(Offline fallback)* Abhi backend connected nahi hai, isliye main real AI answer generate nahi kar sakta. **Settings → AI Providers (ROYAL AI Provider Center)** mein backend URL configure karke **Retry** dabao.`,
+    `*(Offline fallback)* Tumhara prompt mil gaya: *"${raw.slice(0, 140)}${raw.length > 140 ? '…' : ''}"*\n\nLive LLM answer pane ke liye **Settings → AI Providers** mein apni Gemini/OpenAI API key paste karo (direct browser mode).`,
+    `*(Offline fallback)* Abhi valid API key ya backend connected nahi hai. **Settings → AI Providers** mein apni key daal kar **Retry** dabao.`,
   ]);
 }
