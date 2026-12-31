@@ -15,7 +15,7 @@ import {
   estimateBytes, idbClearAll, idbDelete, idbGetAll, idbPut, loadLS, saveLS,
 } from './lib/db.js';
 import {
-  checkBackendStatus, resolveBackendBase, sendChatViaBackend,
+  checkBackendStatus, resolveBackendBase, sendAiChatRequest,
 } from './lib/aiClient.js';
 import { decryptExportPayload, redactInlineSecrets } from './lib/exportGuard.js';
 import { generateOfflineReply } from './lib/offlineEngine.js';
@@ -248,6 +248,17 @@ export default function App() {
 
   const handleCheckBackendStatus = useCallback(async (overrideUrl) => {
     const base = overrideUrl !== undefined ? overrideUrl : resolveBackendBase(settings);
+    if (!base) {
+      setAiStatus((prev) => ({
+        ...prev,
+        state: prev.state === 'online' ? 'online' : 'idle',
+        serverConfigured: Boolean(ramApiKey.trim()),
+        error: '',
+        errorCode: '',
+      }));
+      logDev('AI', ramApiKey.trim() ? 'Direct Browser Mode ready (RAM API key loaded).' : 'Direct Browser Mode (paste API key in AI Providers).');
+      return null;
+    }
     setAiStatus((prev) => ({ ...prev, state: 'checking', error: '', errorCode: '' }));
     try {
       const data = await checkBackendStatus({ backendUrl: base });
@@ -274,7 +285,7 @@ export default function App() {
       logDev('AI', `Backend status check failed: ${err.message}`, 'warn');
       return null;
     }
-  }, [settings, logDev]);
+  }, [settings, ramApiKey, logDev]);
 
   useEffect(() => {
     if (!firebaseAuth) {
@@ -398,7 +409,7 @@ export default function App() {
       }));
 
       try {
-        const res = await sendChatViaBackend({
+        const res = await sendAiChatRequest({
           backendUrl,
           apiKey: ramApiKey,
           provider,
@@ -412,6 +423,7 @@ export default function App() {
         const ts = Date.now();
         setAiStatus({
           state: 'online',
+          mode: res.mode || (backendUrl ? 'proxy' : 'direct'),
           provider: res.provider || provider,
           model: res.model || model,
           error: '',
@@ -420,7 +432,7 @@ export default function App() {
           lastConnectedAt: ts,
         });
         setSettings((prev) => ({ ...prev, lastAiConnectedAt: ts }));
-        logDev('AI', `Test OK via ${res.provider}/${res.model} (${res.latencyMs}ms)`);
+        logDev('AI', `Test OK (${res.mode || 'direct'}) via ${res.provider}/${res.model} (${res.latencyMs}ms)`);
         addToast(`ONLINE AI verified (${res.latencyMs}ms)!`);
         return res;
       } catch (err) {
@@ -477,7 +489,7 @@ export default function App() {
         .filter((m) => m.content.trim());
 
       try {
-        const res = await sendChatViaBackend({
+        const res = await sendAiChatRequest({
           backendUrl,
           apiKey: ramApiKey,
           provider,
@@ -495,6 +507,7 @@ export default function App() {
         const ts = Date.now();
         setAiStatus({
           state: 'online',
+          mode: res.mode || (backendUrl ? 'proxy' : 'direct'),
           provider: res.provider || provider,
           model: res.model || model,
           error: '',
@@ -503,10 +516,11 @@ export default function App() {
           lastConnectedAt: ts,
         });
         setSettings((prev) => ({ ...prev, lastAiConnectedAt: ts }));
-        logDev('AI', `ONLINE AI reply via ${res.provider}/${res.model} (${res.latencyMs}ms)`);
+        logDev('AI', `ONLINE AI (${res.mode || 'direct'}) via ${res.provider}/${res.model} (${res.latencyMs}ms)`);
         return {
           text: res.text,
           status: 'ONLINE AI',
+          mode: res.mode || (backendUrl ? 'proxy' : 'direct'),
           provider: res.provider || provider,
           model: res.model || model,
           latencyMs: res.latencyMs ?? null,
@@ -520,7 +534,7 @@ export default function App() {
           state: 'error',
           provider,
           model,
-          error: err.message || 'Backend error.',
+          error: err.message || 'API request failed.',
           errorCode: err.code || 'ERROR',
         }));
         logDev('AI', `Online request failed (${err.code || 'ERR'}): ${err.message}`, 'error');
@@ -534,7 +548,7 @@ export default function App() {
             text: fallbackText,
             status: 'OFFLINE ASSISTANT',
             engine: 'OFFLINE ASSISTANT',
-            errorDetail: err.message || 'Backend unreachable.',
+            errorDetail: err.message || 'API request failed.',
           };
         }
         throw err;
@@ -554,26 +568,49 @@ export default function App() {
         throw new Error('Hourly image quota reached.');
       }
       setImgQuotaUsed((q) => q + 1);
-      const base = resolveBackendBase(settings);
-      const endpoint = base ? `${base}/api/ai` : '/api/ai';
-      const headers = { 'Content-Type': 'application/json' };
-      if (ramApiKey.trim()) headers['X-AI-API-Key'] = ramApiKey.trim();
 
-      const payload = {
-        mode: 'image',
-        model: settings.imageModel || 'gemini-2.5-flash-image',
-        contents: [
-          { role: 'user', parts: [{ text: String(prompt || '').slice(0, LIMITS.IMAGE_MAX_CHARS) }] },
-        ],
-        generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio } },
-      };
+      const base = resolveBackendBase(settings);
+      const imageModel = settings.imageModel || 'gemini-2.5-flash-image';
+
+      let endpoint;
+      const headers = { 'Content-Type': 'application/json' };
+      let payload;
+
+      if (base) {
+        endpoint = `${base}/api/ai`;
+        if (ramApiKey.trim()) headers['X-AI-API-Key'] = ramApiKey.trim();
+        payload = {
+          mode: 'image',
+          model: imageModel,
+          contents: [
+            { role: 'user', parts: [{ text: String(prompt || '').slice(0, LIMITS.IMAGE_MAX_CHARS) }] },
+          ],
+          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio } },
+        };
+      } else {
+        const key = ramApiKey.trim();
+        if (!key) {
+          throw new Error('Enter your Gemini API key in Settings → AI Providers (RAM-only) or configure a Backend API Base URL for image generation.');
+        }
+        const root = (settings.aiProvider === 'gemini' && settings.aiBaseUrl?.trim()
+          ? settings.aiBaseUrl.trim().replace(/\/+$/, '')
+          : 'https://generativelanguage.googleapis.com/v1beta');
+        endpoint = `${root}/models/${encodeURIComponent(imageModel)}:generateContent?key=${encodeURIComponent(key)}`;
+        payload = {
+          contents: [
+            { role: 'user', parts: [{ text: String(prompt || '').slice(0, LIMITS.IMAGE_MAX_CHARS) }] },
+          ],
+          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio } },
+        };
+      }
+
       const data = await fetchJsonWithTimeout(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
       });
       const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
-      if (!part?.inlineData?.data) throw new Error('No image returned from backend.');
+      if (!part?.inlineData?.data) throw new Error('No image returned from API.');
       return `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}`;
     },
     [settings, ramApiKey, imgQuotaUsed]
