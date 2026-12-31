@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: royal-ai-omni-studio-backend
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm run server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: ALLOWED_ORIGIN
+        value: https://royal45778.github.io
+      - key: AI_PROVIDER
+        value: gemini
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: gemini-2.5-flash
+      - key: AI_BASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
