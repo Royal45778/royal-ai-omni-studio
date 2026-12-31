@@ -195,9 +195,35 @@ export function GoogleAuthModal({
 
       <div className="p-4 space-y-3 text-xs">
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 flex items-start gap-2 text-[11px] leading-relaxed">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-            <span>{errorMsg}</span>
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 space-y-2 text-[11px] leading-relaxed">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+            {errorMsg.includes('not authorized in Firebase Auth') && typeof window !== 'undefined' && (
+              <div className="flex flex-wrap gap-1.5 pl-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(window.location.hostname);
+                    addToast?.(`Copied "${window.location.hostname}"!`);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-mono text-[10px]"
+                >
+                  Copy: {window.location.hostname}
+                </button>
+                {meta.projectId && (
+                  <a
+                    href={`https://console.firebase.google.com/project/${encodeURIComponent(meta.projectId)}/authentication/settings`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-[#D4AF37] hover:bg-[#E5C158] text-[#05060A] font-semibold text-[10px]"
+                  >
+                    Open Firebase Auth Settings ↗
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -281,7 +307,7 @@ export function GoogleAuthModal({
                 <Cloud className="w-3.5 h-3.5" /> Real Firebase Google Authentication
               </div>
               <p className="text-zinc-400">
-                Sign in with your Google Account to sync your GF companions, lorebooks, and Star
+                Sign in with your Google Account to sync your chats, gallery, storyboards, and Star
                 Map across devices via Firestore.
               </p>
             </div>
