@@ -7,21 +7,36 @@ service cloud.firestore {
     }
 
     function isValidSnapshot(data) {
-      return data.keys().hasAll(['characters', 'starNodes', 'updatedAt'])
-        && data.keys().hasOnly(['characters', 'starNodes', 'updatedAt'])
-        && data.characters is list
-        && data.characters.size() <= 50
+      return data.keys().hasAll(['starNodes', 'updatedAt'])
+        && data.keys().hasOnly(['starNodes', 'characters', 'updatedAt'])
         && data.starNodes is list
         && data.starNodes.size() <= 50
         && data.updatedAt is number;
     }
 
+    function isValidApiKeysVault(data) {
+      return data.keys().hasAll(['version', 'mode', 'salt', 'iv', 'ciphertext', 'keyCount', 'updatedAt'])
+        && data.keys().hasOnly(['version', 'mode', 'salt', 'iv', 'ciphertext', 'keyCount', 'updatedAt'])
+        && data.version == 1
+        && data.mode in ['instant', 'passphrase']
+        && data.salt is string
+        && data.salt.size() >= 16 && data.salt.size() <= 64
+        && data.iv is string
+        && data.iv.size() >= 12 && data.iv.size() <= 48
+        && data.ciphertext is string
+        && data.ciphertext.size() <= 16000
+        && data.keyCount is number
+        && data.keyCount >= 0 && data.keyCount <= 20
+        && data.updatedAt is number;
+    }
+
     match /users/{userId}/royal_vault/{docId} {
-      allow read: if isOwner(userId);
-      allow create, update: if isOwner(userId)
-        && docId == 'snapshot'
-        && isValidSnapshot(request.resource.data);
-      allow delete: if isOwner(userId) && docId == 'snapshot';
+      allow read: if isOwner(userId) && docId in ['snapshot', 'api_keys'];
+      allow create, update: if isOwner(userId) && (
+        (docId == 'snapshot' && isValidSnapshot(request.resource.data)) ||
+        (docId == 'api_keys' && isValidApiKeysVault(request.resource.data))
+      );
+      allow delete: if isOwner(userId) && docId in ['snapshot', 'api_keys'];
     }
 
     match /{document=**} {
