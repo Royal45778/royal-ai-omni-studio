@@ -18,11 +18,13 @@ import {
   EMPTY_API_KEYS, countConfiguredKeys, decryptApiKeysEnvelope,
   encryptApiKeysEnvelope, sanitizeApiKeys,
 } from './lib/keyVault.js';
+import { decryptExportPayload, redactInlineSecrets } from './lib/exportGuard.js';
 import { generateOfflineReply } from './lib/offlineEngine.js';
 import { isSafeImgSrc, resolveAiEndpoint, stripDangerousKeys } from './lib/security.js';
 import { fetchJsonWithTimeout, useSystemVoices } from './lib/voice.js';
 import { HardenedLockGate } from './components/HardenedLockGate.jsx';
 import { GoogleAuthModal, GoogleLogo } from './components/GoogleAuthModal.jsx';
+import { SecureExportModal } from './components/SecureExportModal.jsx';
 import { DashboardModule } from './modules/DashboardModule.jsx';
 import { AIChatModule } from './modules/AIChatModule.jsx';
 import { DonghuaStudioModule } from './modules/DonghuaStudioModule.jsx';
@@ -71,6 +73,7 @@ export default function App() {
   const [colabScriptOpen, setColabScriptOpen] = useState(false);
   const [wipeOpen, setWipeOpen] = useState(false);
   const [wipeConfirmText, setWipeConfirmText] = useState('');
+  const [exportReq, setExportReq] = useState(null);
   const [toast, setToast] = useState(null);
   const [devLogs, setDevLogs] = useState([]);
 
@@ -129,7 +132,7 @@ export default function App() {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       time: new Date().toLocaleTimeString(),
       tag,
-      msg,
+      msg: redactInlineSecrets(msg),
       level,
     };
     setDevLogs((prev) => [entry, ...prev.slice(0, 79)]);
@@ -414,6 +417,7 @@ export default function App() {
         setColabScriptOpen(false);
         setWipeOpen(false);
         setAuthOpen(false);
+        setExportReq(null);
         setMobileDrawer(false);
       }
     };
@@ -670,13 +674,13 @@ export default function App() {
       chatsMap,
       exportedAt: Date.now(),
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'royal-ai-v18-backup.json';
-    a.click();
-    URL.revokeObjectURL(a.href);
-    addToast('Full vault backup exported.');
+    setExportReq({
+      kind: 'data',
+      title: 'Full Vault Backup',
+      filename: 'royal-ai-v18-backup.json',
+      mimeType: 'application/json',
+      data: payload,
+    });
   };
 
   const handleImportBackup = (e) => {
@@ -689,7 +693,13 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = async () => {
       try {
-        const safe = stripDangerousKeys(JSON.parse(String(reader.result || '')));
+        let parsed = JSON.parse(String(reader.result || ''));
+        if (parsed?.royal_encrypted) {
+          const pw = window.prompt('Enter password to decrypt this backup:');
+          if (!pw) return addToast('Decryption canceled.', 'error');
+          parsed = await decryptExportPayload(parsed, pw);
+        }
+        const safe = stripDangerousKeys(parsed);
         if (Array.isArray(safe.starNodes)) {
           const cleanNodes = safe.starNodes.slice(0, 50).filter((n) => n?.id && n?.name);
           for (const n of cleanNodes) await idbPut('starNodes', n);
@@ -1007,6 +1017,7 @@ export default function App() {
               storyboards={storyboards}
               settings={settings}
               colabToken={colabToken}
+              onRequestExport={setExportReq}
               onSaveStoryboard={async (f) => {
                 await idbPut('storyboards', f);
                 setStoryboards((p) => [...p, f]);
@@ -1065,6 +1076,7 @@ export default function App() {
                 clearAllRamSecrets();
                 addToast('RAM API keys & Colab tokens wiped.');
               }}
+              onRequestExport={setExportReq}
               onOpenWipe={() => setWipeOpen(true)}
               onOpenPrivacy={() => setPrivacyOpen(true)}
               addToast={addToast}
@@ -1344,6 +1356,13 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <SecureExportModal
+        request={exportReq}
+        settings={settings}
+        onClose={() => setExportReq(null)}
+        addToast={addToast}
+      />
 
       {(authOpen || (settings.requireGoogleLogin && !cloudUser && !guestBypass)) && (
         <GoogleAuthModal
