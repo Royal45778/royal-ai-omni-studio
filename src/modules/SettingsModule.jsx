@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { SETTINGS_CATALOG, SETTINGS_CATEGORIES, buildDefaultCatalogSettings } from '../lib/settingsCatalog.js';
 import { generateSaltHex, hashPin } from '../lib/security.js';
+import { redactInlineSecrets, redactObject } from '../lib/exportGuard.js';
 
 const ICON_MAP = {
   Palette, Type, Layout, MessageSquare, Cpu, Image: ImageIcon, Sliders, Volume2, Shield, Terminal,
@@ -25,6 +26,7 @@ export function SettingsModule({
   onLockVault,
   onClearChatsOnly,
   onClearRamSecrets,
+  onRequestExport,
   onOpenWipe,
   onOpenPrivacy,
   addToast,
@@ -74,13 +76,13 @@ export function SettingsModule({
     Object.keys(defaults).forEach((k) => {
       out[k] = settings[k] !== undefined ? settings[k] : defaults[k];
     });
-    const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'royal-ai-100-settings.json';
-    a.click();
-    URL.revokeObjectURL(a.href);
-    addToast('Exported 100 settings JSON.');
+    onRequestExport?.({
+      kind: 'data',
+      title: '100 Settings Backup',
+      filename: 'royal-ai-100-settings.json',
+      mimeType: 'application/json',
+      data: redactObject(out),
+    });
   };
 
   const importSettingsJson = (e) => {
@@ -403,6 +405,18 @@ export function SettingsModule({
                   Privacy Policy
                 </button>
               </div>
+              <label className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] cursor-pointer">
+                <div>
+                  <div className="text-rose-300 font-semibold">Block All Exports &amp; Downloads</div>
+                  <div className="text-[10px] text-zinc-500">Hard-blocks every file export/download across the app</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.blockAllExports)}
+                  onChange={(e) => setSettings((prev) => ({ ...prev, blockAllExports: e.target.checked }))}
+                  className="w-4 h-4 accent-rose-500"
+                />
+              </label>
             </form>
           )}
         </div>
@@ -448,7 +462,7 @@ export function SettingsModule({
               <div className="flex gap-1.5">
                 <button
                   onClick={() => {
-                    navigator.clipboard?.writeText(JSON.stringify(devLogs, null, 2));
+                    navigator.clipboard?.writeText(redactInlineSecrets(JSON.stringify(devLogs, null, 2)));
                     setCopiedLogs(true);
                     setTimeout(() => setCopiedLogs(false), 1500);
                   }}
