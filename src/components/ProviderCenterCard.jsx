@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   Cpu, Eye, EyeOff, Save, Zap, CheckCircle2, XCircle, AlertTriangle,
-  ExternalLink, Server, ShieldAlert, Clock,
+  ExternalLink, Server, Sparkles, Clock,
 } from 'lucide-react';
 import {
-  CLIENT_PROVIDERS, getClientProvider, isStaticGithubPagesHost, resolveBackendBase,
+  CLIENT_PROVIDERS, getClientProvider, resolveBackendBase,
 } from '../lib/aiClient.js';
 
 export function ProviderCenterCard({
@@ -34,7 +34,8 @@ export function ProviderCenterCard({
   const providerMeta = useMemo(() => getClientProvider(draft.aiProvider), [draft.aiProvider]);
   const isCustomModel = !providerMeta.models.includes(draft.aiModel);
   const effectiveBackend = resolveBackendBase({ backendUrl: draft.backendUrl });
-  const needsExternalBackend = isStaticGithubPagesHost() && !effectiveBackend;
+  const isDirectMode = !effectiveBackend;
+  const hasRamKey = Boolean(String(ramApiKey || '').trim());
 
   const handleProviderChange = (nextId) => {
     const nextMeta = getClientProvider(nextId);
@@ -48,7 +49,8 @@ export function ProviderCenterCard({
   };
 
   const handleSave = () => {
-    const finalModel = (isCustomModel ? customModel || draft.aiModel : draft.aiModel).trim() || providerMeta.defaultModel;
+    const finalModel =
+      (isCustomModel ? customModel || draft.aiModel : draft.aiModel).trim() || providerMeta.defaultModel;
     const cleanBackend = draft.backendUrl.trim().replace(/\/+$/, '');
     const cleanBase = draft.aiBaseUrl.trim().replace(/\/+$/, '');
     const temp = Math.min(2, Math.max(0, Number(draft.temperature) || 0.7));
@@ -65,8 +67,19 @@ export function ProviderCenterCard({
       maxTokens: maxTok,
       enableOfflineDemoAI: draft.enableOfflineDemoAI,
     }));
-    setDraft((prev) => ({ ...prev, aiModel: finalModel, backendUrl: cleanBackend, aiBaseUrl: cleanBase, temperature: temp, maxTokens: maxTok }));
-    addToast?.('Provider configuration saved (API key stays RAM-only, never persisted).');
+    setDraft((prev) => ({
+      ...prev,
+      aiModel: finalModel,
+      backendUrl: cleanBackend,
+      aiBaseUrl: cleanBase,
+      temperature: temp,
+      maxTokens: maxTok,
+    }));
+    addToast?.(
+      cleanBackend
+        ? 'Saved! Using custom Backend Proxy mode.'
+        : 'Saved! Using Direct Browser mode (API key stays RAM-only).'
+    );
   };
 
   const handleTest = async () => {
@@ -95,9 +108,14 @@ export function ProviderCenterCard({
         ? { label: 'CONNECTION ERROR', cls: 'bg-rose-500/15 border-rose-400/40 text-rose-300', Icon: XCircle }
         : aiStatus?.state === 'checking'
           ? { label: 'CHECKING…', cls: 'bg-sky-500/15 border-sky-400/40 text-sky-300', Icon: Zap }
-          : { label: 'OFFLINE / UNVERIFIED', cls: 'bg-amber-500/15 border-amber-400/40 text-amber-300', Icon: AlertTriangle };
+          : isDirectMode && hasRamKey
+            ? { label: 'DIRECT READY', cls: 'bg-[#D4AF37]/15 border-[#D4AF37]/40 text-[#D4AF37]', Icon: Sparkles }
+            : { label: 'OFFLINE / KEY NEEDED', cls: 'bg-amber-500/15 border-amber-400/40 text-amber-300', Icon: AlertTriangle };
 
   const StatusIcon = statusTone.Icon;
+  const showErrorBox =
+    aiStatus?.state === 'error' &&
+    !(isDirectMode && hasRamKey && aiStatus?.errorCode === 'NO_BACKEND_URL');
 
   return (
     <div className="royal-glass p-4 sm:p-5 rounded-2xl border border-[#D4AF37]/30 space-y-4 text-xs">
@@ -108,44 +126,50 @@ export function ProviderCenterCard({
             <Cpu className="w-4 h-4" /> ROYAL AI PROVIDER CENTER
           </div>
           <p className="text-[11px] text-zinc-400 max-w-2xl leading-relaxed">
-            Modular server-side AI integration. Non-secret config saves locally. Provider API keys are
-            <strong className="text-zinc-200"> NEVER stored in localStorage or Firestore</strong> — set
-            <code className="mx-1 text-[#D4AF37]">AI_API_KEY</code> on your Node.js backend, or enter a RAM-only key below for this session.
+            Works <strong className="text-zinc-200">100% directly from GitHub Pages</strong> when Backend API Base URL is empty.
+            API keys stay <strong className="text-zinc-200">RAM-only</strong> (never saved in localStorage or Firestore).
           </p>
         </div>
 
-        <span className={`px-2.5 py-1 rounded-full border text-[10px] font-mono font-semibold flex items-center gap-1.5 shrink-0 ${statusTone.cls}`}>
+        <span
+          className={`px-2.5 py-1 rounded-full border text-[10px] font-mono font-semibold flex items-center gap-1.5 shrink-0 ${statusTone.cls}`}
+        >
           <StatusIcon className="w-3.5 h-3.5" /> {statusTone.label}
         </span>
       </div>
 
-      {needsExternalBackend && (
-        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/35 text-[11px] text-amber-200 flex items-start gap-2">
-          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
-          <div>
-            <strong>GitHub Pages is static hosting</strong> — it cannot execute the Node.js <code>/api/ai/chat</code> backend.
-            Deploy <code>server/proxy.js</code> on Render / Railway / Fly.io / Cloud Run, then paste its HTTPS URL into
-            <strong> Backend API URL</strong> below.
-          </div>
+      {/* Mode Banner (non-blocking) */}
+      <div
+        className={`p-3 rounded-xl border text-[11px] flex items-start gap-2 ${
+          isDirectMode
+            ? hasRamKey
+              ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-200'
+              : 'bg-[#D4AF37]/10 border-[#D4AF37]/30 text-zinc-200'
+            : 'bg-sky-500/10 border-sky-400/30 text-sky-200'
+        }`}
+      >
+        <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
+        <div>
+          {isDirectMode ? (
+            hasRamKey ? (
+              <>
+                <strong>Direct Browser Mode active</strong> — requests go straight to{' '}
+                <code>{draft.aiBaseUrl.trim() || providerMeta.defaultBaseUrl}</code> via HTTPS{' '}
+                <code>fetch()</code>. No backend server required.
+              </>
+            ) : (
+              <>
+                <strong>Direct Browser Mode</strong> — leave Backend API Base URL blank, paste your{' '}
+                <strong>{providerMeta.label}</strong> key below, and tap <strong>Test Connection</strong> to chat live from GitHub Pages.
+              </>
+            )
+          ) : (
+            <>
+              <strong>Backend Proxy Mode active</strong> — requests route through{' '}
+              <code>{effectiveBackend}/api/ai/chat</code>.
+            </>
+          )}
         </div>
-      )}
-
-      {/* Backend URL */}
-      <div className="p-3.5 rounded-xl bg-[#0B0D14] border border-white/[0.08] space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="font-semibold text-zinc-200 flex items-center gap-1.5">
-            <Server className="w-3.5 h-3.5 text-sky-400" /> Backend API Base URL (Public)
-          </label>
-          <span className="text-[10px] font-mono text-zinc-500">
-            {effectiveBackend ? `Active: ${effectiveBackend}` : 'Same-origin (/api/ai)'}
-          </span>
-        </div>
-        <input
-          value={draft.backendUrl}
-          onChange={(e) => setDraft((p) => ({ ...p, backendUrl: e.target.value }))}
-          placeholder={import.meta.env.VITE_API_BASE_URL || 'https://your-royal-backend.onrender.com (blank = same origin)'}
-          className="w-full min-h-[40px] bg-[#05060A] border border-white/[0.1] rounded-lg px-3 py-2 text-xs font-mono text-zinc-100"
-        />
       </div>
 
       {/* Main Form Grid */}
@@ -192,7 +216,7 @@ export function ProviderCenterCard({
                 setCustomModel(e.target.value);
                 setDraft((p) => ({ ...p, aiModel: e.target.value || '__custom__' }));
               }}
-              placeholder="e.g. gpt-4.1-mini or gemini-2.5-flash"
+              placeholder="e.g. gemini-2.5-flash or gpt-4.1-mini"
               className="w-full min-h-[40px] bg-[#05060A] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100"
             />
           )}
@@ -237,11 +261,11 @@ export function ProviderCenterCard({
           </div>
         </div>
 
-        {/* Custom Base URL */}
+        {/* Custom API Base URL (optional) */}
         {providerMeta.supportsCustomBaseUrl && (
           <div className="space-y-1.5 md:col-span-2">
             <label className="text-[11px] font-medium text-zinc-300">
-              Custom API Base URL <span className="text-[10px] text-zinc-500">(optional · HTTPS)</span>
+              Custom API Base URL <span className="text-[10px] text-zinc-500">(optional · defaults to {providerMeta.defaultBaseUrl})</span>
             </label>
             <input
               value={draft.aiBaseUrl}
@@ -251,6 +275,25 @@ export function ProviderCenterCard({
             />
           </div>
         )}
+
+        {/* Optional Backend Proxy URL */}
+        <div className="p-3 rounded-xl bg-[#0B0D14] border border-white/[0.08] space-y-1.5 md:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="font-medium text-zinc-300 flex items-center gap-1.5">
+              <Server className="w-3.5 h-3.5 text-sky-400" /> Backend API Base URL
+              <span className="text-[10px] text-zinc-500">(optional — leave empty for direct GitHub Pages mode)</span>
+            </label>
+            <span className="text-[10px] font-mono text-zinc-500">
+              {effectiveBackend ? 'Mode: Proxy' : 'Mode: Direct Browser'}
+            </span>
+          </div>
+          <input
+            value={draft.backendUrl}
+            onChange={(e) => setDraft((p) => ({ ...p, backendUrl: e.target.value }))}
+            placeholder="Leave empty for direct API calls, or enter https://your-backend.onrender.com"
+            className="w-full min-h-[40px] bg-[#05060A] border border-white/[0.1] rounded-lg px-3 py-2 text-xs font-mono text-zinc-100"
+          />
+        </div>
 
         {/* Temperature */}
         <div className="p-3 rounded-xl bg-[#0B0D14] border border-white/[0.07] space-y-1.5">
@@ -334,15 +377,15 @@ export function ProviderCenterCard({
       </div>
 
       {/* Live Error / Test Result Box */}
-      {(aiStatus?.error || lastTestReply) && (
+      {(showErrorBox || lastTestReply) && (
         <div
           className={`p-3 rounded-xl border text-[11px] font-mono break-words space-y-1 ${
-            aiStatus?.state === 'error'
+            showErrorBox
               ? 'bg-rose-950/50 border-rose-500/40 text-rose-200'
               : 'bg-emerald-950/40 border-emerald-500/35 text-emerald-200'
           }`}
         >
-          {aiStatus?.state === 'error' ? (
+          {showErrorBox ? (
             <>
               <div className="font-semibold">CONNECTION ERROR ({aiStatus.errorCode || 'ERROR'})</div>
               <div>{aiStatus.error}</div>
@@ -350,7 +393,8 @@ export function ProviderCenterCard({
           ) : (
             <>
               <div className="font-semibold">
-                ONLINE AI · {lastTestReply?.provider || aiStatus?.provider} / {lastTestReply?.model || aiStatus?.model}
+                ONLINE AI ({lastTestReply?.mode === 'proxy' ? 'Proxy' : 'Direct'}) ·{' '}
+                {lastTestReply?.provider || aiStatus?.provider} / {lastTestReply?.model || aiStatus?.model}
                 {lastTestReply?.latencyMs != null ? ` (${lastTestReply.latencyMs}ms)` : ''}
               </div>
               {lastTestReply?.text && <div>Reply: {lastTestReply.text}</div>}
