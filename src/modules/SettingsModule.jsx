@@ -7,6 +7,7 @@ import {
 import { SETTINGS_CATALOG, SETTINGS_CATEGORIES, buildDefaultCatalogSettings } from '../lib/settingsCatalog.js';
 import { generateSaltHex, hashPin } from '../lib/security.js';
 import { redactInlineSecrets, redactObject } from '../lib/exportGuard.js';
+import { ProviderCenterCard } from '../components/ProviderCenterCard.jsx';
 
 const ICON_MAP = {
   Palette, Type, Layout, MessageSquare, Cpu, Image: ImageIcon, Sliders, Volume2, Shield, Terminal,
@@ -21,6 +22,10 @@ export function SettingsModule({
   storyboards,
   dbUsageMB,
   devLogs,
+  ramApiKey,
+  setRamApiKey,
+  aiStatus,
+  onTestAiConnection,
   onClearDevLogs,
   onPinSetup,
   onLockVault,
@@ -31,7 +36,7 @@ export function SettingsModule({
   onOpenPrivacy,
   addToast,
 }) {
-  const [cat, setCat] = useState('all'); // 'all' | category id | 'vault' | 'console'
+  const [cat, setCat] = useState('providers'); // 'providers' | 'all' | category id | 'vault' | 'console'
   const [query, setQuery] = useState('');
   const [secretUnlocked, setSecretUnlocked] = useState(() => !settings.secretPinHash);
   const [secretInput, setSecretInput] = useState('');
@@ -40,7 +45,11 @@ export function SettingsModule({
   const [copiedLogs, setCopiedLogs] = useState(false);
 
   const totalMessages = useMemo(
-    () => Object.values(chatsMap || {}).reduce((s, a) => s + (Array.isArray(a) ? a.length : 0), 0),
+    () =>
+      Object.values(chatsMap || {}).reduce(
+        (s, a) => s + (Array.isArray(a) ? a.filter((m) => m?.status !== 'CONNECTION ERROR').length : 0),
+        0
+      ),
     [chatsMap]
   );
 
@@ -189,8 +198,18 @@ export function SettingsModule({
       {/* Category Pills */}
       <div className="flex flex-wrap gap-1.5">
         <button
+          onClick={() => setCat('providers')}
+          className={`px-3 py-1.5 min-h-[36px] rounded-lg text-[11px] font-semibold border flex items-center gap-1.5 transition ${
+            cat === 'providers'
+              ? 'bg-[#D4AF37]/20 border-[#D4AF37]/60 text-[#D4AF37]'
+              : 'bg-[#0B0D14] border-white/[0.08] text-zinc-300 hover:text-zinc-100'
+          }`}
+        >
+          <Cpu className="w-3.5 h-3.5" /> AI Providers
+        </button>
+        <button
           onClick={() => setCat('all')}
-          className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition ${
+          className={`px-3 py-1.5 min-h-[36px] rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition ${
             cat === 'all'
               ? 'bg-[#D4AF37]/15 border-[#D4AF37]/50 text-[#D4AF37]'
               : 'bg-[#0B0D14] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
@@ -204,7 +223,7 @@ export function SettingsModule({
             <button
               key={c.id}
               onClick={() => setCat(c.id)}
-              className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition ${
+              className={`px-3 py-1.5 min-h-[36px] rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition ${
                 cat === c.id
                   ? 'bg-sky-500/15 border-sky-400/45 text-sky-200'
                   : 'bg-[#0B0D14] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
@@ -216,7 +235,7 @@ export function SettingsModule({
         })}
         <button
           onClick={() => setCat('vault')}
-          className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition ${
+          className={`px-3 py-1.5 min-h-[36px] rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition ${
             cat === 'vault'
               ? 'bg-pink-500/15 border-pink-400/45 text-pink-200'
               : 'bg-[#0B0D14] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
@@ -226,7 +245,7 @@ export function SettingsModule({
         </button>
         <button
           onClick={() => setCat('console')}
-          className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition ${
+          className={`px-3 py-1.5 min-h-[36px] rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition ${
             cat === 'console'
               ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
               : 'bg-[#0B0D14] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
@@ -236,8 +255,21 @@ export function SettingsModule({
         </button>
       </div>
 
+      {/* ROYAL AI PROVIDER CENTER */}
+      {cat === 'providers' && (
+        <ProviderCenterCard
+          settings={settings}
+          setSettings={setSettings}
+          ramApiKey={ramApiKey}
+          setRamApiKey={setRamApiKey}
+          aiStatus={aiStatus}
+          onTestConnection={onTestAiConnection}
+          addToast={addToast}
+        />
+      )}
+
       {/* Main Settings Grid (100 Real Features) */}
-      {cat !== 'vault' && cat !== 'console' && (
+      {cat !== 'providers' && cat !== 'vault' && cat !== 'console' && (
         <div className="space-y-2">
           <div className="flex items-center justify-between text-[11px] text-zinc-500 px-1">
             <span>
