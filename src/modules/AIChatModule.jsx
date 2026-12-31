@@ -287,7 +287,7 @@ export function AIChatModule({
                 <button onClick={onOpenSettings} className="text-[#D4AF37] underline">
                   Settings → AI Providers
                 </button>{' '}
-                mein apna Node.js backend URL set karein.
+                mein apni Gemini/OpenAI key paste karein (100% direct browser mode — backend optional).
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-w-xl w-full pt-1">
