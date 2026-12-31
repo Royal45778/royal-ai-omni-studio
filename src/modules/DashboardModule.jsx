@@ -112,8 +112,8 @@ export function DashboardModule({
               Clean, fast AI workspace — synced honestly.
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              Connect a secure Node.js AI backend for real online LLM answers, build visuals in Studio,
-              manage your encrypted vault, and sync workspace data with Firebase Google Login.
+              Call Gemini, Groq, OpenRouter, or OpenAI-compatible APIs directly from your browser
+              (optional Node.js backend supported), design visuals in Studio, and sync workspace data with Firebase.
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
               <button
