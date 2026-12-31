@@ -15,12 +15,12 @@ import {
   estimateBytes, idbClearAll, idbDelete, idbGetAll, idbPut, loadLS, saveLS,
 } from './lib/db.js';
 import {
-  checkBackendStatus, resolveBackendBase, sendAiChatRequest,
+  checkBackendStatus, generateGeminiImage, resolveBackendBase, sendAiChatRequest,
 } from './lib/aiClient.js';
 import { decryptExportPayload, redactInlineSecrets } from './lib/exportGuard.js';
 import { generateOfflineReply } from './lib/offlineEngine.js';
 import { isSafeImgSrc, stripDangerousKeys } from './lib/security.js';
-import { fetchJsonWithTimeout, useSystemVoices } from './lib/voice.js';
+import { useSystemVoices } from './lib/voice.js';
 import { HardenedLockGate } from './components/HardenedLockGate.jsx';
 import { GoogleAuthModal, GoogleLogo } from './components/GoogleAuthModal.jsx';
 import { SecureExportModal } from './components/SecureExportModal.jsx';
@@ -78,6 +78,7 @@ export default function App() {
 
   const [ramApiKey, setRamApiKey] = useState('');
   const [colabToken, setColabToken] = useState('');
+  const [studioIncomingImage, setStudioIncomingImage] = useState(null);
 
   const [chatsMap, setChatsMap] = useState({});
   const [gallery, setGallery] = useState([]);
@@ -558,7 +559,7 @@ export default function App() {
   );
 
   const runImageAI = useCallback(
-    async ({ prompt, aspectRatio = '1:1' }) => {
+    async ({ prompt, aspectRatio = '1:1', model, referenceImageDataUrl = '', signal, returnMeta = false }) => {
       const now = Date.now();
       if (now - quotaWindowStart.current >= 60 * 60 * 1000) {
         quotaWindowStart.current = now;
@@ -569,51 +570,34 @@ export default function App() {
       }
       setImgQuotaUsed((q) => q + 1);
 
-      const base = resolveBackendBase(settings);
-      const imageModel = settings.imageModel || 'gemini-2.5-flash-image';
-
-      let endpoint;
-      const headers = { 'Content-Type': 'application/json' };
-      let payload;
-
-      if (base) {
-        endpoint = `${base}/api/ai`;
-        if (ramApiKey.trim()) headers['X-AI-API-Key'] = ramApiKey.trim();
-        payload = {
-          mode: 'image',
-          model: imageModel,
-          contents: [
-            { role: 'user', parts: [{ text: String(prompt || '').slice(0, LIMITS.IMAGE_MAX_CHARS) }] },
-          ],
-          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio } },
-        };
-      } else {
-        const key = ramApiKey.trim();
-        if (!key) {
-          throw new Error('Enter your Gemini API key in Settings → AI Providers (RAM-only) or configure a Backend API Base URL for image generation.');
-        }
-        const root = (settings.aiProvider === 'gemini' && settings.aiBaseUrl?.trim()
-          ? settings.aiBaseUrl.trim().replace(/\/+$/, '')
-          : 'https://generativelanguage.googleapis.com/v1beta');
-        endpoint = `${root}/models/${encodeURIComponent(imageModel)}:generateContent?key=${encodeURIComponent(key)}`;
-        payload = {
-          contents: [
-            { role: 'user', parts: [{ text: String(prompt || '').slice(0, LIMITS.IMAGE_MAX_CHARS) }] },
-          ],
-          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio } },
-        };
-      }
-
-      const data = await fetchJsonWithTimeout(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
+      const res = await generateGeminiImage({
+        apiKey: ramApiKey,
+        backendUrl: resolveBackendBase(settings),
+        baseUrl: settings.aiProvider === 'gemini' ? settings.aiBaseUrl || '' : '',
+        prompt: String(prompt || '').slice(0, LIMITS.IMAGE_MAX_CHARS),
+        model: model || settings.imageModel || 'gemini-3.1-flash-image',
+        aspectRatio,
+        referenceImageDataUrl,
+        signal,
       });
-      const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
-      if (!part?.inlineData?.data) throw new Error('No image returned from API.');
-      return `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}`;
+
+      const ts = Date.now();
+      setAiStatus((prev) => ({
+        ...prev,
+        state: 'online',
+        mode: res.mode,
+        provider: 'gemini',
+        model: res.model,
+        error: '',
+        errorCode: '',
+        serverConfigured: true,
+        lastConnectedAt: ts,
+      }));
+      setSettings((prev) => ({ ...prev, lastAiConnectedAt: ts }));
+      logDev('IMG', `Gemini image generated via ${res.model} (${res.latencyMs}ms)`);
+      return returnMeta ? res : res.dataUrl;
     },
-    [settings, ramApiKey, imgQuotaUsed]
+    [settings, ramApiKey, imgQuotaUsed, logDev]
   );
 
   const handleClearChatsOnly = async () => {
@@ -1009,6 +993,9 @@ export default function App() {
             <AIChatModule
               chats={chatsMap}
               settings={settings}
+              setSettings={setSettings}
+              ramApiKey={ramApiKey}
+              setRamApiKey={setRamApiKey}
               voices={voices}
               aiStatus={aiStatus}
               onSaveThread={async (key, msgs) => {
@@ -1018,14 +1005,25 @@ export default function App() {
                 }
                 const lastMsg = msgs[msgs.length - 1];
                 if (lastMsg?.role === 'model' && lastMsg?.status !== 'CONNECTION ERROR' && !settings.incognitoChat) {
-                  logMoment(lastMsg.status === 'ONLINE AI' ? 'ONLINE AI replied' : 'Offline fallback replied', '#38BDF8');
+                  logMoment(lastMsg.kind === 'image' ? 'Gemini image created' : lastMsg.status === 'ONLINE AI' ? 'ONLINE AI replied' : 'Offline fallback replied', '#38BDF8');
                 }
               }}
+              onSaveGallery={async (g) => {
+                await idbPut('gallery', g);
+                setGallery((p) => [g, ...p]);
+                logMoment('Saved Gemini image to Gallery', '#D4AF37');
+              }}
+              onOpenInStudio={(url, imgPrompt) => {
+                setStudioIncomingImage({ url, prompt: imgPrompt });
+                setActiveTab('studio');
+              }}
+              onRequestExport={setExportReq}
               onToggleStealth={() =>
                 setSettings((p) => ({ ...p, stealthMode: !p.stealthMode }))
               }
               onOpenSettings={() => setActiveTab('settings')}
               runTextAI={runTextAI}
+              runImageAI={runImageAI}
               addToast={addToast}
             />
           )}
@@ -1034,8 +1032,14 @@ export default function App() {
             <DonghuaStudioModule
               storyboards={storyboards}
               settings={settings}
+              setSettings={setSettings}
+              ramApiKey={ramApiKey}
+              setRamApiKey={setRamApiKey}
               colabToken={colabToken}
+              incomingImage={studioIncomingImage}
+              onConsumeIncomingImage={() => setStudioIncomingImage(null)}
               onRequestExport={setExportReq}
+              onOpenSettings={() => setActiveTab('settings')}
               onSaveStoryboard={async (f) => {
                 await idbPut('storyboards', f);
                 setStoryboards((p) => [...p, f]);
