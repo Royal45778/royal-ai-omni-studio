@@ -4,7 +4,7 @@ import {
   ExternalLink, Server, Sparkles, Clock,
 } from 'lucide-react';
 import {
-  CLIENT_PROVIDERS, getClientProvider, resolveBackendBase,
+  CLIENT_PROVIDERS, GEMINI_IMAGE_MODELS, detectProviderFromKey, getClientProvider, resolveBackendBase,
 } from '../lib/aiClient.js';
 
 export function ProviderCenterCard({
@@ -24,11 +24,14 @@ export function ProviderCenterCard({
   const [draft, setDraft] = useState(() => ({
     aiProvider: settings.aiProvider || 'gemini',
     aiModel: settings.aiModel || settings.geminiModel || 'gemini-2.5-flash',
+    imageModel: settings.imageModel || 'gemini-3.1-flash-image',
     aiBaseUrl: settings.aiBaseUrl || '',
     backendUrl: settings.backendUrl || '',
     temperature: Number(settings.temperature ?? 0.7),
     maxTokens: Number(settings.maxTokens ?? 512),
     enableOfflineDemoAI: settings.enableOfflineDemoAI !== false,
+    autoDetectImageIntent: settings.autoDetectImageIntent !== false,
+    studioAutoSaveGallery: settings.studioAutoSaveGallery !== false,
   }));
 
   const providerMeta = useMemo(() => getClientProvider(draft.aiProvider), [draft.aiProvider]);
@@ -48,6 +51,22 @@ export function ProviderCenterCard({
     setCustomModel('');
   };
 
+  const handleKeyInput = (val) => {
+    setRamApiKey(val);
+    const detected = detectProviderFromKey(val);
+    if (detected && detected !== draft.aiProvider) {
+      const nextMeta = getClientProvider(detected);
+      setDraft((prev) => ({
+        ...prev,
+        aiProvider: nextMeta.id,
+        aiModel: nextMeta.defaultModel,
+        aiBaseUrl: '',
+      }));
+      setCustomModel('');
+      addToast?.(`Auto-selected ${nextMeta.label} from key prefix!`);
+    }
+  };
+
   const handleSave = () => {
     const finalModel =
       (isCustomModel ? customModel || draft.aiModel : draft.aiModel).trim() || providerMeta.defaultModel;
@@ -61,11 +80,14 @@ export function ProviderCenterCard({
       aiProvider: draft.aiProvider,
       aiModel: finalModel,
       geminiModel: draft.aiProvider === 'gemini' ? finalModel : prev.geminiModel,
+      imageModel: draft.imageModel,
       aiBaseUrl: cleanBase,
       backendUrl: cleanBackend,
       temperature: temp,
       maxTokens: maxTok,
       enableOfflineDemoAI: draft.enableOfflineDemoAI,
+      autoDetectImageIntent: draft.autoDetectImageIntent,
+      studioAutoSaveGallery: draft.studioAutoSaveGallery,
     }));
     setDraft((prev) => ({
       ...prev,
@@ -243,7 +265,7 @@ export function ProviderCenterCard({
             <input
               type={showKey ? 'text' : 'password'}
               value={ramApiKey}
-              onChange={(e) => setRamApiKey(e.target.value)}
+              onChange={(e) => handleKeyInput(e.target.value)}
               autoComplete="off"
               spellCheck={false}
               placeholder={providerMeta.keyPlaceholder}
@@ -259,6 +281,22 @@ export function ProviderCenterCard({
               <span className="hidden sm:inline">{showKey ? 'Hide' : 'Show'}</span>
             </button>
           </div>
+        </div>
+
+        {/* Gemini Image Model */}
+        <div className="space-y-1.5 md:col-span-2">
+          <label className="text-[11px] font-medium text-zinc-300">
+            Gemini Image Generation Model <span className="text-[10px] text-zinc-500">(auto-fallbacks on 404 across active models)</span>
+          </label>
+          <select
+            value={draft.imageModel}
+            onChange={(e) => setDraft((p) => ({ ...p, imageModel: e.target.value }))}
+            className="w-full min-h-[42px] bg-[#05060A] border border-white/[0.1] rounded-lg px-3 py-2 text-xs text-zinc-100"
+          >
+            {GEMINI_IMAGE_MODELS.map((m) => (
+              <option key={m.id} value={m.id}>{m.label}</option>
+            ))}
+          </select>
         </div>
 
         {/* Custom API Base URL (optional) */}
@@ -328,6 +366,38 @@ export function ProviderCenterCard({
             className="w-full min-h-[36px] bg-[#05060A] border border-white/[0.1] rounded-lg px-3 py-1 text-xs font-mono text-zinc-100"
           />
         </div>
+      </div>
+
+      {/* Auto-Magic & Fallback Toggles */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0B0D14] border border-white/[0.07] cursor-pointer">
+          <div>
+            <div className="font-medium text-zinc-200">Auto Image in Chat</div>
+            <div className="text-[10px] text-zinc-400">
+              Detect <code>/image</code>, <code>image banao</code>, <code>draw</code> automatically.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={Boolean(draft.autoDetectImageIntent)}
+            onChange={(e) => setDraft((p) => ({ ...p, autoDetectImageIntent: e.target.checked }))}
+            className="w-5 h-5 accent-[#D4AF37] shrink-0"
+          />
+        </label>
+        <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0B0D14] border border-white/[0.07] cursor-pointer">
+          <div>
+            <div className="font-medium text-zinc-200">Auto-Save Images to Gallery</div>
+            <div className="text-[10px] text-zinc-400">
+              Save generated Gemini &amp; Colab renders locally in Gallery Vault.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={Boolean(draft.studioAutoSaveGallery)}
+            onChange={(e) => setDraft((p) => ({ ...p, studioAutoSaveGallery: e.target.checked }))}
+            className="w-5 h-5 accent-[#D4AF37] shrink-0"
+          />
+        </label>
       </div>
 
       {/* Offline Fallback Toggle */}
