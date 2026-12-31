@@ -1,15 +1,15 @@
 {
-  "name": "ROYAL AI Character Hub v18.0",
+  "name": "ROYAL AI Omni-Studio v18.0",
   "short_name": "ROYAL AI",
-  "description": "Sovereign Omni-Studio — Offline-first AI character hub, lorebooks, group scene chat, Donghua 3D studio, and encrypted vault.",
-  "start_url": "/",
+  "description": "Fast AI Chat, Google Colab GPU Image Studio, 100 Live Settings, Auto-Connect API Key Vault, Secure Export Gate, and Firebase Sync.",
+  "start_url": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#05060A",
   "theme_color": "#05060A",
   "icons": [
     {
-      "src": "/icon-512.png",
+      "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
