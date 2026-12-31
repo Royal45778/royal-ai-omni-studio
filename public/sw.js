@@ -1,5 +1,5 @@
-const CACHE_NAME = 'royal-ai-v18-cache-v2';
-const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-512.png'];
+const CACHE_NAME = 'royal-ai-v18-cache-v3';
+const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -21,11 +21,11 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.includes('/api/')) return;
   if (url.origin !== self.location.origin) return;
 
   // Network-first for HTML navigations so users always receive latest app updates
-  const isNav = request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html');
+  const isNav = request.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html');
   if (isNav) {
     event.respondWith(
       fetch(request)
@@ -36,7 +36,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(request).then((c) => c || caches.match('/index.html')))
+        .catch(() => caches.match(request).then((c) => c || caches.match('./index.html')))
     );
     return;
   }
