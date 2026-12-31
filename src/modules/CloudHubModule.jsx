@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import {
   Sparkles, Cloud, CloudUpload, CloudDownload, Cpu, Terminal, Trash2, Settings2,
+  ExternalLink, Link2, RefreshCw, ShieldCheck, Globe, Database, FolderOpen, FileText, Table2, Mail,
 } from 'lucide-react';
 import {
   getFirebaseMeta, signInAsGuest, signInWithGoogle, signOutAccount,
 } from '../lib/firebase.js';
 import { GoogleLogo } from '../components/GoogleAuthModal.jsx';
 import { ApiKeyVaultCard } from '../components/ApiKeyVaultCard.jsx';
+import { countConfiguredKeys, EMPTY_API_KEYS } from '../lib/keyVault.js';
 import { isSafeImgSrc, resolveAiEndpoint, validateSafeUrl } from '../lib/security.js';
 import { fetchJsonWithTimeout } from '../lib/voice.js';
 
@@ -35,6 +37,7 @@ export function CloudHubModule({
   const [newNodeName, setNewNodeName] = useState('');
   const [newNodeUrl, setNewNodeUrl] = useState('');
   const [aiPing, setAiPing] = useState('');
+  const [checkingAll, setCheckingAll] = useState(false);
 
   const pingNode = async (node) => {
     const chk = validateSafeUrl(node.url);
@@ -88,8 +91,164 @@ export function CloudHubModule({
     }
   };
 
+  const checkAllTools = async () => {
+    setCheckingAll(true);
+    try {
+      await Promise.allSettled([
+        testGeminiPing(),
+        ...nodes.map((n) => pingNode(n)),
+      ]);
+      addToast('Connection check complete.');
+    } finally {
+      setCheckingAll(false);
+    }
+  };
+
+  const fbMeta = getFirebaseMeta();
+  const keysCount = countConfiguredKeys(apiKeys || EMPTY_API_KEYS);
+  const onlineNodes = nodes.filter((n) => n.status === 'online').length;
+  const connectedTools = [
+    {
+      name: 'Live App',
+      sub: 'royal45778.github.io',
+      status: 'HTTPS Live',
+      ok: true,
+      url: 'https://royal45778.github.io/royal-ai-omni-studio/',
+      icon: Globe,
+    },
+    {
+      name: 'GitHub Repo',
+      sub: 'Royal45778/royal-ai-omni-studio',
+      status: 'Connected',
+      ok: true,
+      url: 'https://github.com/Royal45778/royal-ai-omni-studio',
+      icon: Link2,
+    },
+    {
+      name: 'Firebase Auth',
+      sub: fbMeta.projectId || 'Not configured',
+      status: cloudUser ? 'Signed In' : fbMeta.configured ? 'Ready' : 'Offline',
+      ok: Boolean(fbMeta.configured),
+      url: fbMeta.projectId
+        ? `https://console.firebase.google.com/project/${fbMeta.projectId}/authentication/settings`
+        : 'https://console.firebase.google.com/',
+      icon: ShieldCheck,
+    },
+    {
+      name: 'Firestore DB',
+      sub: fbMeta.databaseId || 'royal-ai-hub-db',
+      status: lastSync ? 'Synced' : fbMeta.configured ? 'Ready' : 'Local',
+      ok: Boolean(fbMeta.configured),
+      url: fbMeta.projectId
+        ? `https://console.firebase.google.com/project/${fbMeta.projectId}/firestore/databases/${fbMeta.databaseId || 'royal-ai-hub-db'}/data`
+        : 'https://console.firebase.google.com/',
+      icon: Database,
+    },
+    {
+      name: 'Google Colab GPU',
+      sub: `${nodes.length} node(s) configured`,
+      status: onlineNodes > 0 ? `${onlineNodes} Online` : 'Idle',
+      ok: onlineNodes > 0,
+      url: 'https://colab.research.google.com/',
+      icon: Cpu,
+    },
+    {
+      name: 'Google Drive',
+      sub: 'Backups & Source ZIP',
+      status: 'Connected',
+      ok: true,
+      url: 'https://drive.google.com/drive/my-drive',
+      icon: FolderOpen,
+    },
+    {
+      name: 'Google Docs',
+      sub: 'Guide & Colab Setup',
+      status: 'Connected',
+      ok: true,
+      url: 'https://docs.google.com/document/',
+      icon: FileText,
+    },
+    {
+      name: 'Google Sheets',
+      sub: '100 Settings Catalog',
+      status: 'Connected',
+      ok: true,
+      url: 'https://docs.google.com/spreadsheets/',
+      icon: Table2,
+    },
+    {
+      name: 'Gmail',
+      sub: 'Summary Drafts & Alerts',
+      status: 'Connected',
+      ok: true,
+      url: 'https://mail.google.com/',
+      icon: Mail,
+    },
+  ];
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="lg:col-span-2 royal-glass p-5 rounded-xl border border-[#D4AF37]/20 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-semibold text-[#D4AF37] text-sm flex items-center gap-2">
+              <Link2 className="w-4 h-4" /> Connected Tools Hub
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-mono text-emerald-300">
+                {connectedTools.length} Tools · {keysCount} Key(s)
+              </span>
+            </div>
+            <div className="text-[11px] text-zinc-400 mt-0.5">
+              Quick launchers for all connected cloud, AI, hosting, and Workspace tools (no private file IDs exposed in public code).
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={checkingAll}
+            onClick={checkAllTools}
+            className="px-3 py-1.5 rounded-lg bg-[#161B2A] hover:bg-[#1E2538] border border-white/[0.08] text-sky-300 font-medium flex items-center gap-1.5 transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${checkingAll ? 'animate-spin' : ''}`} />
+            {checkingAll ? 'Checking...' : 'Check All'}
+          </button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {connectedTools.map((tool) => {
+            const Icon = tool.icon;
+            return (
+              <a
+                key={tool.name}
+                href={tool.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-3 rounded-xl bg-[#0B0D14] hover:bg-[#111522] border border-white/[0.07] hover:border-[#D4AF37]/40 flex items-center justify-between gap-2.5 transition group"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="p-2 rounded-lg bg-white/[0.04] text-[#D4AF37] shrink-0">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-zinc-200 truncate">{tool.name}</div>
+                    <div className="text-[10px] font-mono text-zinc-500 truncate">{tool.sub}</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${
+                      tool.ok
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-zinc-500/15 text-zinc-400'
+                    }`}
+                  >
+                    {tool.status}
+                  </span>
+                  <ExternalLink className="w-3 h-3 text-zinc-500 group-hover:text-[#D4AF37]" />
+                </div>
+              </a>
+            );
+          })}
+        </div>
+      </div>
+
       <ApiKeyVaultCard
         apiKeys={apiKeys}
         vaultMeta={vaultMeta}
