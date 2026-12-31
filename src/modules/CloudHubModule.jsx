@@ -7,23 +7,20 @@ import {
   getFirebaseMeta, signInAsGuest, signInWithGoogle, signOutAccount,
 } from '../lib/firebase.js';
 import { GoogleLogo } from '../components/GoogleAuthModal.jsx';
-import { ApiKeyVaultCard } from '../components/ApiKeyVaultCard.jsx';
-import { countConfiguredKeys, EMPTY_API_KEYS } from '../lib/keyVault.js';
-import { isSafeImgSrc, resolveAiEndpoint, validateSafeUrl } from '../lib/security.js';
+import { ProviderCenterCard } from '../components/ProviderCenterCard.jsx';
+import { isSafeImgSrc, validateSafeUrl } from '../lib/security.js';
 import { fetchJsonWithTimeout } from '../lib/voice.js';
 
 export function CloudHubModule({
   settings,
   setSettings,
-  sessionKey,
-  setSessionKey,
+  ramApiKey,
+  setRamApiKey,
   colabToken,
   setColabToken,
-  apiKeys,
-  vaultMeta,
-  onSaveApiKeys,
-  onUnlockApiKeys,
-  onDeleteApiKeys,
+  aiStatus,
+  onTestAiConnection,
+  onCheckBackendStatus,
   nodes,
   setNodes,
   cloudUser,
@@ -36,7 +33,6 @@ export function CloudHubModule({
 }) {
   const [newNodeName, setNewNodeName] = useState('');
   const [newNodeUrl, setNewNodeUrl] = useState('');
-  const [aiPing, setAiPing] = useState('');
   const [checkingAll, setCheckingAll] = useState(false);
 
   const pingNode = async (node) => {
@@ -67,35 +63,11 @@ export function CloudHubModule({
     }
   };
 
-  const testGeminiPing = async () => {
-    setAiPing('Pinging...');
-    const t0 = performance.now();
-    try {
-      const endpoint = resolveAiEndpoint(settings, sessionKey, { wantsImage: false });
-      await fetchJsonWithTimeout(
-        endpoint,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            model: settings.apiMode === 'proxy' ? settings.geminiModel : undefined,
-            contents: [{ parts: [{ text: 'ping' }] }],
-          }),
-        },
-        null,
-        12000
-      );
-      setAiPing(`Online · ${Math.round(performance.now() - t0)} ms`);
-    } catch (err) {
-      setAiPing(`Offline / Key Required (${err.message})`);
-    }
-  };
-
   const checkAllTools = async () => {
     setCheckingAll(true);
     try {
       await Promise.allSettled([
-        testGeminiPing(),
+        onCheckBackendStatus?.(),
         ...nodes.map((n) => pingNode(n)),
       ]);
       addToast('Connection check complete.');
@@ -105,8 +77,8 @@ export function CloudHubModule({
   };
 
   const fbMeta = getFirebaseMeta();
-  const keysCount = countConfiguredKeys(apiKeys || EMPTY_API_KEYS);
   const onlineNodes = nodes.filter((n) => n.status === 'online').length;
+  const aiOnline = aiStatus?.state === 'online';
   const connectedTools = [
     {
       name: 'Live App',
@@ -115,6 +87,14 @@ export function CloudHubModule({
       ok: true,
       url: 'https://royal45778.github.io/royal-ai-omni-studio/',
       icon: Globe,
+    },
+    {
+      name: 'AI Backend',
+      sub: settings.backendUrl || 'Same-origin /api/ai',
+      status: aiOnline ? 'ONLINE AI' : aiStatus?.state === 'error' ? 'ERROR' : 'Offline',
+      ok: aiOnline,
+      url: 'https://royal45778.github.io/royal-ai-omni-studio/',
+      icon: Sparkles,
     },
     {
       name: 'GitHub Repo',
@@ -155,7 +135,7 @@ export function CloudHubModule({
     {
       name: 'Google Drive',
       sub: 'Backups & Source ZIP',
-      status: 'Connected',
+      status: 'Workspace',
       ok: true,
       url: 'https://drive.google.com/drive/my-drive',
       icon: FolderOpen,
@@ -163,7 +143,7 @@ export function CloudHubModule({
     {
       name: 'Google Docs',
       sub: 'Guide & Colab Setup',
-      status: 'Connected',
+      status: 'Workspace',
       ok: true,
       url: 'https://docs.google.com/document/',
       icon: FileText,
@@ -171,7 +151,7 @@ export function CloudHubModule({
     {
       name: 'Google Sheets',
       sub: '100 Settings Catalog',
-      status: 'Connected',
+      status: 'Workspace',
       ok: true,
       url: 'https://docs.google.com/spreadsheets/',
       icon: Table2,
@@ -179,7 +159,7 @@ export function CloudHubModule({
     {
       name: 'Gmail',
       sub: 'Summary Drafts & Alerts',
-      status: 'Connected',
+      status: 'Workspace',
       ok: true,
       url: 'https://mail.google.com/',
       icon: Mail,
@@ -188,24 +168,24 @@ export function CloudHubModule({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div className="lg:col-span-2 royal-glass p-5 rounded-xl border border-[#D4AF37]/20 space-y-3 text-xs">
+      <div className="lg:col-span-2 royal-glass p-4 sm:p-5 rounded-xl border border-[#D4AF37]/20 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-semibold text-[#D4AF37] text-sm flex items-center gap-2">
               <Link2 className="w-4 h-4" /> Connected Tools Hub
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-mono text-emerald-300">
-                {connectedTools.length} Tools · {keysCount} Key(s)
+              <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[10px] font-mono text-zinc-200">
+                {aiOnline ? 'ONLINE AI' : 'AI Offline'} · {connectedTools.length} Tools
               </span>
             </div>
             <div className="text-[11px] text-zinc-400 mt-0.5">
-              Quick launchers for all connected cloud, AI, hosting, and Workspace tools (no private file IDs exposed in public code).
+              Quick launchers for cloud, AI, hosting, and Workspace tools (no private IDs or API keys in public code).
             </div>
           </div>
           <button
             type="button"
             disabled={checkingAll}
             onClick={checkAllTools}
-            className="px-3 py-1.5 rounded-lg bg-[#161B2A] hover:bg-[#1E2538] border border-white/[0.08] text-sky-300 font-medium flex items-center gap-1.5 transition"
+            className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#161B2A] hover:bg-[#1E2538] border border-white/[0.08] text-sky-300 font-medium flex items-center gap-1.5 transition"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${checkingAll ? 'animate-spin' : ''}`} />
             {checkingAll ? 'Checking...' : 'Check All'}
@@ -249,87 +229,18 @@ export function CloudHubModule({
         </div>
       </div>
 
-      <ApiKeyVaultCard
-        apiKeys={apiKeys}
-        vaultMeta={vaultMeta}
-        cloudUser={cloudUser}
-        onSaveApiKeys={onSaveApiKeys}
-        onUnlockApiKeys={onUnlockApiKeys}
-        onDeleteApiKeys={onDeleteApiKeys}
-        onOpenAuth={onOpenAuth}
-        addToast={addToast}
-      />
-
-      <div className="royal-glass p-5 rounded-xl border border-white/[0.08] space-y-3 text-xs">
-        <div className="font-semibold text-[#D4AF37] flex items-center gap-1.5">
-          <Sparkles className="w-4 h-4" /> Google AI Studio (Gemini API)
-        </div>
-        <div className="flex gap-2">
-          <button
-            onClick={() => setSettings({ ...settings, apiMode: 'proxy' })}
-            className={`flex-1 py-1.5 rounded-lg border transition ${
-              settings.apiMode === 'proxy'
-                ? 'border-emerald-500 text-emerald-300 bg-emerald-500/10'
-                : 'border-white/[0.08] text-zinc-400'
-            }`}
-          >
-            Backend Proxy (/api/ai)
-          </button>
-          <button
-            onClick={() => setSettings({ ...settings, apiMode: 'direct' })}
-            className={`flex-1 py-1.5 rounded-lg border transition ${
-              settings.apiMode === 'direct'
-                ? 'border-sky-500 text-sky-300 bg-sky-500/10'
-                : 'border-white/[0.08] text-zinc-400'
-            }`}
-          >
-            RAM-Only Key
-          </button>
-        </div>
-        {settings.apiMode === 'direct' ? (
-          <input
-            type="password"
-            value={sessionKey}
-            onChange={(e) => setSessionKey(e.target.value)}
-            placeholder="Gemini API Key (RAM-only, cleared on lock/refresh)"
-            className="w-full bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-2 font-mono"
-          />
-        ) : (
-          <input
-            value={settings.proxyUrl}
-            onChange={(e) => setSettings({ ...settings, proxyUrl: e.target.value })}
-            placeholder="/api/ai"
-            className="w-full bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-2 font-mono"
-          />
-        )}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <select
-            value={settings.geminiModel}
-            onChange={(e) => setSettings({ ...settings, geminiModel: e.target.value })}
-            className="w-full bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-2"
-          >
-            <option value="gemini-2.5-flash">Text: gemini-2.5-flash</option>
-            <option value="gemini-2.5-pro">Text: gemini-2.5-pro</option>
-          </select>
-          <select
-            value={settings.imageModel || 'gemini-2.5-flash-image'}
-            onChange={(e) => setSettings({ ...settings, imageModel: e.target.value })}
-            className="w-full bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-2"
-          >
-            <option value="gemini-2.5-flash-image">Image: gemini-2.5-flash-image</option>
-            <option value="gemini-2.0-flash-exp-image-generation">Image: gemini-2.0-flash-exp</option>
-          </select>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <button
-            onClick={testGeminiPing}
-            className="px-3.5 py-1.5 rounded-lg bg-[#161B2A] border border-white/[0.08] text-sky-300"
-          >
-            Test Connection
-          </button>
-          {aiPing && <span className="font-mono text-[11px] text-zinc-400">{aiPing}</span>}
-        </div>
+      <div className="lg:col-span-2">
+        <ProviderCenterCard
+          settings={settings}
+          setSettings={setSettings}
+          ramApiKey={ramApiKey}
+          setRamApiKey={setRamApiKey}
+          aiStatus={aiStatus}
+          onTestConnection={onTestAiConnection}
+          addToast={addToast}
+        />
       </div>
+
 
       <div className="royal-glass p-5 rounded-xl border border-white/[0.08] space-y-3 text-xs">
         <div className="flex items-center justify-between gap-2">
