@@ -6,6 +6,15 @@ import {
 import {
   ASPECT_RATIOS, CAMERA_OPTIONS, LIGHTING_OPTIONS, LIMITS, STUDIO_PRESETS,
 } from '../lib/constants.js';
+import { GEMINI_IMAGE_MODELS } from '../lib/aiClient.js';
+import { QuickKeyBar } from '../components/QuickKeyBar.jsx';
+
+const QUICK_IMAGE_PROMPTS = [
+  'Futuristic golden citadel floating above neon clouds',
+  'Luxury black & gold mechanical watch macro product shot',
+  'Anime sunset over snow-capped Himalayan mountain shrine',
+  'Ultra-detailed cyberpunk sports car on wet Tokyo street',
+];
 
 const LIGHTING_TINTS = {
   'Golden Celestial Rim Light': 'rgba(212, 175, 55, 0.24)',
@@ -25,13 +34,19 @@ const QUICK_GRADES = [
 export function DonghuaStudioModule({
   storyboards,
   settings,
+  setSettings,
+  ramApiKey = '',
+  setRamApiKey,
   colabToken = '',
+  incomingImage = null,
+  onConsumeIncomingImage,
   onSaveStoryboard,
   onUpdateStoryboard,
   onReorderStoryboard,
   onDeleteStoryboard,
   onSaveGallery,
   onRequestExport,
+  onOpenSettings,
   runTextAI,
   runImageAI,
   addToast,
@@ -40,12 +55,14 @@ export function DonghuaStudioModule({
   const [lighting, setLighting] = useState(LIGHTING_OPTIONS[0]);
   const [camera, setCamera] = useState(CAMERA_OPTIONS[0]);
   const [aspect, setAspect] = useState(settings?.studioDefaultAspect || '1:1');
+  const [imageModel, setImageModel] = useState(settings?.imageModel || 'gemini-3.1-flash-image');
   const [prompt, setPrompt] = useState('');
   const [negPrompt, setNegPrompt] = useState(settings?.colabNegPrompt || 'blurry, low quality, distorted, watermark');
   const [steps, setSteps] = useState(Number(settings?.colabDefaultSteps || 24));
   const [cfg, setCfg] = useState(Number(settings?.colabDefaultCfg || 7));
   const [seed, setSeed] = useState(-1);
-  const [useColab, setUseColab] = useState(() => Boolean(settings?.colabUrl));
+  const [useColab, setUseColab] = useState(false);
+  const [editCurrent, setEditCurrent] = useState(false);
   const [rawImage, setRawImage] = useState('');
   const [busy, setBusy] = useState(false);
   const [enhancing, setEnhancing] = useState(false);
@@ -64,6 +81,16 @@ export function DonghuaStudioModule({
 
   const [slideshow, setSlideshow] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
+
+  useEffect(() => {
+    if (!incomingImage?.url) return;
+    setRawImage(incomingImage.url);
+    if (incomingImage.prompt) setPrompt(incomingImage.prompt);
+    setCompareSplit(100);
+    setEditCurrent(true);
+    onConsumeIncomingImage?.();
+    addToast?.('Loaded image into Studio — ready to edit or color grade!');
+  }, [incomingImage, onConsumeIncomingImage, addToast]);
 
   useEffect(() => {
     if (!rawImage || !canvasRef.current) return;
@@ -265,11 +292,14 @@ export function DonghuaStudioModule({
   };
 
   const handleGenerate = async () => {
-    if (!prompt.trim()) return addToast('Enter a scene prompt or upload an image.', 'error');
+    if (!prompt.trim()) return addToast('Enter a scene prompt or pick a quick preset.', 'error');
     setBusy(true);
     try {
-      const full = `${preset}, ${prompt.trim()}, ${lighting}, ${camera}, high detail`;
+      const full = editCurrent && rawImage
+        ? prompt.trim()
+        : `${preset}, ${prompt.trim()}, ${lighting}, ${camera}, high detail`;
       let img = null;
+      let usedModel = imageModel;
       if (useColab) {
         const base = String(settings?.colabUrl || '').trim().replace(/\/+$/, '');
         if (!/^https?:\/\//i.test(base)) {
@@ -297,22 +327,31 @@ export function DonghuaStudioModule({
         const data = await res.json();
         img = data?.image || (data?.images?.[0] ? (data.images[0].startsWith('data:') ? data.images[0] : `data:image/png;base64,${data.images[0]}`) : null);
         if (!img) throw new Error('Colab response missing image field.');
+        usedModel = 'Colab GPU';
       } else {
-        img = await runImageAI({ prompt: full, aspectRatio: aspect });
+        const res = await runImageAI({
+          prompt: full,
+          aspectRatio: aspect,
+          model: imageModel,
+          referenceImageDataUrl: editCurrent && rawImage ? rawImage : '',
+          returnMeta: true,
+        });
+        img = typeof res === 'string' ? res : res.dataUrl;
+        if (typeof res === 'object' && res.model) usedModel = res.model;
       }
       setRawImage(img);
       setCompareSplit(100);
-      if (useColab && settings?.colabAutoSaveGallery !== false) {
+      if (settings?.studioAutoSaveGallery !== false) {
         onSaveGallery?.({
           id: `gal-${Date.now()}`,
           url: img,
           prompt: full,
-          charName: 'Colab GPU',
-          preset,
+          charName: useColab ? 'Colab GPU' : 'Gemini Image',
+          preset: usedModel,
           createdAt: Date.now(),
         });
       }
-      addToast(useColab ? 'Colab GPU image generated!' : 'AI Render complete!');
+      addToast(useColab ? 'Colab GPU image generated!' : `Image created via ${usedModel}!`);
     } catch (err) {
       addToast(err.message, 'error');
     } finally {
@@ -363,14 +402,63 @@ export function DonghuaStudioModule({
 
   return (
     <div className="space-y-5 animate-page-fade">
+      {!useColab && (
+        <div className="rounded-2xl overflow-hidden border border-[#D4AF37]/25">
+          <QuickKeyBar
+            ramApiKey={ramApiKey}
+            setRamApiKey={setRamApiKey}
+            settings={settings}
+            setSettings={setSettings}
+            onOpenSettings={onOpenSettings}
+            addToast={addToast}
+            geminiOnly
+          />
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-5 royal-glass p-4 rounded-2xl border border-white/[0.08] space-y-3 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-[#D4AF37] font-display">Visual 3D Studio</span>
+            <span className="font-semibold text-[#D4AF37] font-display">Gemini &amp; Visual Studio</span>
             <label className="px-2.5 py-1 rounded-lg bg-[#161B2A] hover:bg-[#1E2538] border border-white/[0.08] text-[10px] text-sky-300 cursor-pointer">
               Upload Image
               <input type="file" accept="image/*" onChange={handleUploadLocal} className="hidden" />
             </label>
+          </div>
+
+          {/* Engine Switcher */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#05060A] border border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => setUseColab(false)}
+              className={`py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                !useColab ? 'bg-[#D4AF37] text-[#05060A]' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Gemini API (Direct)
+            </button>
+            <button
+              type="button"
+              onClick={() => setUseColab(true)}
+              className={`py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                useColab ? 'bg-sky-500 text-white' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Colab GPU
+            </button>
+          </div>
+
+          {/* 1-Click Quick Prompt Chips */}
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_IMAGE_PROMPTS.map((qp, idx) => (
+              <button
+                key={qp}
+                type="button"
+                onClick={() => setPrompt(qp)}
+                className="px-2 py-1 rounded-full bg-[#10131E] hover:bg-[#1B2235] border border-white/[0.08] text-[10px] text-zinc-300 transition"
+              >
+                #{idx + 1} {qp.split(' ').slice(0, 2).join(' ')}
+              </button>
+            ))}
           </div>
 
           {/* 1-Click Cinema Grade Chips */}
@@ -406,64 +494,92 @@ export function DonghuaStudioModule({
             maxLength={LIMITS.IMAGE_MAX_CHARS}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Describe your scene or click Enhance..."
+            placeholder={
+              editCurrent && rawImage
+                ? 'Describe how Gemini should edit the loaded image…'
+                : 'Describe the image to generate or tap AI Enhance…'
+            }
             className="w-full bg-[#0B0D14] border border-white/[0.08] rounded-lg p-2.5"
           />
 
-          <div className="p-2.5 rounded-xl bg-[#0B0D14] border border-white/[0.08] space-y-2">
-            <label className="flex items-center justify-between text-[11px] cursor-pointer">
-              <span className="font-medium text-sky-300">Use Google Colab GPU Endpoint</span>
-              <input
-                type="checkbox"
-                checked={useColab}
-                onChange={(e) => setUseColab(e.target.checked)}
-                className="w-4 h-4 accent-sky-400"
-              />
-            </label>
-            {useColab && (
-              <div className="space-y-2 pt-1">
-                <input
-                  value={negPrompt}
-                  onChange={(e) => setNegPrompt(e.target.value)}
-                  placeholder="Negative prompt..."
-                  className="w-full bg-[#05060A] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px]"
-                />
-                <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
-                  <label className="space-y-0.5 text-zinc-400">
-                    Steps
-                    <input type="number" min={1} max={60} value={steps} onChange={(e) => setSteps(Number(e.target.value))} className="w-full bg-[#05060A] border border-white/[0.08] rounded px-1.5 py-1 text-zinc-100" />
-                  </label>
-                  <label className="space-y-0.5 text-zinc-400">
-                    CFG
-                    <input type="number" min={1} max={20} step={0.5} value={cfg} onChange={(e) => setCfg(Number(e.target.value))} className="w-full bg-[#05060A] border border-white/[0.08] rounded px-1.5 py-1 text-zinc-100" />
-                  </label>
-                  <label className="space-y-0.5 text-zinc-400">
-                    Seed
-                    <input type="number" min={-1} value={seed} onChange={(e) => setSeed(Number(e.target.value))} className="w-full bg-[#05060A] border border-white/[0.08] rounded px-1.5 py-1 text-zinc-100" />
-                  </label>
-                </div>
-                <div className="text-[10px] font-mono text-zinc-500 truncate">
-                  Node: {settings?.colabUrl || 'Set URL in Settings → Colab Image'}
-                </div>
+          {!useColab ? (
+            <div className="p-2.5 rounded-xl bg-[#0B0D14] border border-white/[0.08] space-y-2">
+              <select
+                value={imageModel}
+                onChange={(e) => {
+                  setImageModel(e.target.value);
+                  setSettings?.((prev) => ({ ...prev, imageModel: e.target.value }));
+                }}
+                className="w-full bg-[#05060A] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px] text-zinc-100"
+              >
+                {GEMINI_IMAGE_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+              {rawImage && (
+                <label className="flex items-center justify-between text-[11px] cursor-pointer">
+                  <span className="text-[#D4AF37]">Edit current image with Gemini</span>
+                  <input
+                    type="checkbox"
+                    checked={editCurrent}
+                    onChange={(e) => setEditCurrent(e.target.checked)}
+                    className="w-4 h-4 accent-[#D4AF37]"
+                  />
+                </label>
+              )}
+              <div className="text-[10px] font-mono text-zinc-500">
+                Auto-fallback enabled across Gemini 3.1 / 2.5 / 3 Pro image models.
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="p-2.5 rounded-xl bg-[#0B0D14] border border-white/[0.08] space-y-2">
+              <input
+                value={negPrompt}
+                onChange={(e) => setNegPrompt(e.target.value)}
+                placeholder="Negative prompt..."
+                className="w-full bg-[#05060A] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px]"
+              />
+              <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+                <label className="space-y-0.5 text-zinc-400">
+                  Steps
+                  <input type="number" min={1} max={60} value={steps} onChange={(e) => setSteps(Number(e.target.value))} className="w-full bg-[#05060A] border border-white/[0.08] rounded px-1.5 py-1 text-zinc-100" />
+                </label>
+                <label className="space-y-0.5 text-zinc-400">
+                  CFG
+                  <input type="number" min={1} max={20} step={0.5} value={cfg} onChange={(e) => setCfg(Number(e.target.value))} className="w-full bg-[#05060A] border border-white/[0.08] rounded px-1.5 py-1 text-zinc-100" />
+                </label>
+                <label className="space-y-0.5 text-zinc-400">
+                  Seed
+                  <input type="number" min={-1} value={seed} onChange={(e) => setSeed(Number(e.target.value))} className="w-full bg-[#05060A] border border-white/[0.08] rounded px-1.5 py-1 text-zinc-100" />
+                </label>
+              </div>
+              <div className="text-[10px] font-mono text-zinc-500 truncate">
+                Node: {settings?.colabUrl || 'Set URL in Settings → Colab Image'}
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-2">
             <button
               disabled={enhancing}
               onClick={handleEnhance}
-              className="px-3 py-2 rounded-lg bg-[#161B2A] border border-white/[0.08] text-sky-300 flex items-center gap-1"
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#161B2A] border border-white/[0.08] text-sky-300 flex items-center gap-1"
             >
               <Wand2 className="w-3.5 h-3.5" /> {enhancing ? '...' : 'AI Enhance'}
             </button>
             <button
               disabled={busy}
               onClick={handleGenerate}
-              className="flex-1 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E5C158] text-[#05060A] font-semibold flex items-center justify-center gap-1.5"
+              className="min-h-[40px] flex-1 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E5C158] text-[#05060A] font-semibold flex items-center justify-center gap-1.5"
             >
               {busy ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-              {busy ? 'Rendering...' : useColab ? 'Generate on Colab' : 'Render'}
+              {busy
+                ? 'Creating…'
+                : useColab
+                  ? 'Generate on Colab'
+                  : editCurrent && rawImage
+                    ? 'Edit with Gemini'
+                    : 'Generate Image'}
             </button>
           </div>
 
