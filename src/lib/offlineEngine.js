@@ -23,19 +23,19 @@ export function generateOfflineReply({ userMessage = '', settings = {} }) {
   }
 
   if (/code|bug|react|js|python|api|firebase|database/.test(msg)) {
-    return `Bilkul${greetName}! Offline fallback mode mein hoon, par agar real code debugging chahiye toh **Settings → Developer Settings** mein apna Gemini/OpenAI proxy endpoint connect karo. Tab tak:\n- Apna exact error stacktrace paste karo\n- Batayo expected vs actual behavior kya hai\n- Firebase Cloud Sync already connected hai **Cloud & Colab Hub** mein!`;
+    return `Abhi main **OFFLINE ASSISTANT** fallback mode mein hoon. Real coding & debugging responses ke liye **Settings → AI Providers (ROYAL AI Provider Center)** mein apna Node.js backend URL set karo. Tab tak apna exact error stacktrace ya goal likho, main structured checklist bana deta hoon.`;
   }
 
-  if (/secret|hidden|dev|developer|setting|theme|lock/.test(msg)) {
-    return `Sidebar mein **Settings** kholo:\n- **General**: language, voice, stealth blur\n- **Secret Settings**: passcode-protected vault & theme preferences\n- **Developer Settings**: live event console, API overrides, backup/restore & wipe all`;
+  if (/secret|hidden|dev|developer|setting|theme|lock|provider/.test(msg)) {
+    return `Sidebar mein **Settings** kholo:\n- **AI Providers**: ROYAL AI Provider Center (provider, model, backend URL, temperature, test connection)\n- **All (100)**: 100 live persistent controls\n- **Secret Vault**: passcode lock & export kill-switch\n- **Dev Console**: live logs, storage stats & wipe`;
   }
 
   if (/cloud|login|google|sync|backup|save/.test(msg)) {
-    return `Top-right **Sign in** button ya **Cloud & Colab Hub** se Google Login karke apna chats, gallery, storyboard aur settings **Firestore (royal-ai-hub-db)** par cloud sync kar sakte ho!`;
+    return `Top-right **Sign in** button ya **Cloud & Colab Hub** se Google Login karke apna workspace **Firestore (royal-ai-hub-db)** par sync kar sakte ho! *(Security rule: API keys kabhi localStorage ya Firestore mein save nahi hoti.)*`;
   }
 
   return pick([
-    `Sunn liya: *"${raw.slice(0, 140)}${raw.length > 140 ? '…' : ''}"*\n\nAbhi app **Offline Smart Mode** par chal raha hai. Full live LLM replies ke liye **Settings → Developer Settings** mein API endpoint set karo, ya **Donghua 3D Studio** / **Quantum Star Map** / **Cloud Hub** explore karo.`,
-    `Good point${greetName}! Is topic ko aur explore karne ke liye **Settings → Developer Settings** mein live AI engine link kar sakte ho. Kya main iske liye ek clean outline ya image prompt bana doon?`,
+    `*(Offline fallback)* Tumhara prompt mil gaya: *"${raw.slice(0, 140)}${raw.length > 140 ? '…' : ''}"*\n\nIs message ka live LLM answer pane ke liye **Settings → AI Providers** mein apna Node.js backend HTTPS URL connect karo.`,
+    `*(Offline fallback)* Abhi backend connected nahi hai, isliye main real AI answer generate nahi kar sakta. **Settings → AI Providers (ROYAL AI Provider Center)** mein backend URL configure karke **Retry** dabao.`,
   ]);
 }
