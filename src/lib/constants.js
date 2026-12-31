@@ -104,7 +104,12 @@ export const DEFAULT_SETTINGS = {
   lockEnabled: false,
   autoLockMinutes: 5,
 
-  // AI & Cloud
+  // AI & Cloud (non-secret configuration only — API keys are NEVER stored in localStorage/Firestore)
+  aiProvider: 'gemini',
+  aiModel: 'gemini-2.5-flash',
+  aiBaseUrl: '',
+  backendUrl: '',
+  lastAiConnectedAt: null,
   apiMode: 'proxy',
   proxyUrl: '/api/ai',
   geminiModel: 'gemini-2.5-flash',
