@@ -239,12 +239,8 @@ export function exportCharacterV2Json(char) {
       },
     },
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `${char.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-v2-card.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  // Deprecated direct character-card download removed (all exports now use SecureExportModal).
+  void payload;
 }
 
 export function parseV2Card(raw) {
