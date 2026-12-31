@@ -6,6 +6,7 @@ import {
   getFirebaseMeta, signInAsGuest, signInWithGoogle, signOutAccount,
 } from '../lib/firebase.js';
 import { GoogleLogo } from '../components/GoogleAuthModal.jsx';
+import { ApiKeyVaultCard } from '../components/ApiKeyVaultCard.jsx';
 import { isSafeImgSrc, resolveAiEndpoint, validateSafeUrl } from '../lib/security.js';
 import { fetchJsonWithTimeout } from '../lib/voice.js';
 
@@ -16,6 +17,11 @@ export function CloudHubModule({
   setSessionKey,
   colabToken,
   setColabToken,
+  apiKeys,
+  vaultMeta,
+  onSaveApiKeys,
+  onUnlockApiKeys,
+  onDeleteApiKeys,
   nodes,
   setNodes,
   cloudUser,
@@ -84,6 +90,17 @@ export function CloudHubModule({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <ApiKeyVaultCard
+        apiKeys={apiKeys}
+        vaultMeta={vaultMeta}
+        cloudUser={cloudUser}
+        onSaveApiKeys={onSaveApiKeys}
+        onUnlockApiKeys={onUnlockApiKeys}
+        onDeleteApiKeys={onDeleteApiKeys}
+        onOpenAuth={onOpenAuth}
+        addToast={addToast}
+      />
+
       <div className="royal-glass p-5 rounded-xl border border-white/[0.08] space-y-3 text-xs">
         <div className="font-semibold text-[#D4AF37] flex items-center gap-1.5">
           <Sparkles className="w-4 h-4" /> Google AI Studio (Gemini API)
