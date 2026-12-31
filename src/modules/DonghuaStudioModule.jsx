@@ -31,6 +31,7 @@ export function DonghuaStudioModule({
   onReorderStoryboard,
   onDeleteStoryboard,
   onSaveGallery,
+  onRequestExport,
   runTextAI,
   runImageAI,
   addToast,
@@ -322,30 +323,39 @@ export function DonghuaStudioModule({
   const handleDownload = () => {
     const url = getFilteredDataUrl();
     if (!url) return;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `royal-studio-${Date.now()}.png`;
-    a.click();
-    addToast('PNG downloaded.');
+    if (onRequestExport) {
+      onRequestExport({
+        kind: 'image',
+        title: 'Studio Render PNG',
+        filename: `royal-studio-${Date.now()}.png`,
+        dataUrl: url,
+      });
+    } else {
+      addToast('Secure export gate unavailable.', 'error');
+    }
   };
 
   const exportStoryboardPack = (fmt) => {
     const content =
       fmt === 'json'
-        ? JSON.stringify(storyboards, null, 2)
+        ? storyboards
         : storyboards
             .map(
               (f, i) =>
                 `FRAME ${i + 1} (${f.duration}s)\nCaption: ${f.caption}\nPrompt: ${f.prompt}\n`
             )
             .join('\n---\n');
-    const blob = new Blob([content], { type: fmt === 'json' ? 'application/json' : 'text/plain' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `royal-storyboard-pack.${fmt}`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-    addToast(`Exported Storyboard Pack (.${fmt})`);
+    if (onRequestExport) {
+      onRequestExport({
+        kind: 'data',
+        title: `Storyboard Pack (.${fmt})`,
+        filename: `royal-storyboard-pack.${fmt}`,
+        mimeType: fmt === 'json' ? 'application/json' : 'text/plain',
+        data: content,
+      });
+    } else {
+      addToast('Secure export gate unavailable.', 'error');
+    }
   };
 
   const currentSlide = storyboards.length ? storyboards[slideIdx % storyboards.length] : null;
