@@ -50,6 +50,40 @@ export const CLIENT_PROVIDERS = [
   },
 ];
 
+export const GEMINI_IMAGE_MODELS = [
+  { id: 'gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image (Recommended)' },
+  { id: 'gemini-2.5-flash-image', label: 'Gemini 2.5 Flash Image (Fast)' },
+  { id: 'gemini-3-pro-image', label: 'Gemini 3 Pro Image (Pro Quality)' },
+];
+
+// Auto-detects the right AI provider from the pasted key prefix so the user doesn't have to pick manually.
+export function detectProviderFromKey(rawKey = '') {
+  const k = String(rawKey || '').trim();
+  if (!k) return null;
+  if (/^AIza[0-9A-Za-z_-]{10,}/.test(k)) return 'gemini';
+  if (/^gsk_[0-9A-Za-z_-]{10,}/.test(k)) return 'groq';
+  if (/^sk-or-v1-[0-9A-Za-z_-]{10,}/.test(k)) return 'openrouter';
+  if (/^sk-[0-9A-Za-z_-]{10,}/.test(k)) return 'openai-compatible';
+  return null;
+}
+
+// Detects natural English/Hinglish image generation requests inside AI Chat.
+export function extractImagePromptFromChat(rawText = '') {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+  const patterns = [
+    /^\/(?:image|img|draw|pic)\s+(.+)/i,
+    /^(?:generate|create|make|draw|render|design)\s+(?:an?\s+)?(?:image|picture|photo|art|wallpaper|logo|poster|illustration)\s*(?:of|showing|for|:)?\s+(.+)/i,
+    /^(?:image|photo|pic|picture|wallpaper|poster|logo)\s+(?:banao|banado|bana do|generate karo|create karo|nikalo)\s*(?:of|ka|ki|ke|:)?\s+(.+)/i,
+    /^(?:ek\s+)?(?:image|photo|pic|picture|wallpaper|poster|logo)\s+(?:banao|banado|bana do)\s+(.+)/i,
+  ];
+  for (const rx of patterns) {
+    const m = text.match(rx);
+    if (m && m[1]?.trim()) return m[1].trim();
+  }
+  return null;
+}
+
 export function getClientProvider(id) {
   return CLIENT_PROVIDERS.find((p) => p.id === id) || CLIENT_PROVIDERS[0];
 }
@@ -457,3 +491,179 @@ export async function sendAiChatRequest(options = {}) {
   }
   return sendDirectProviderChat(options);
 }
+
+function parseDataUrlParts(dataUrl = '') {
+  const m = String(dataUrl || '').match(/^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/i);
+  if (!m) return null;
+  return { mimeType: m[1], data: m[2] };
+}
+
+// Direct Gemini image generation & editing with automatic model fallback on 404/retired model IDs.
+// Works 100% client-side from GitHub Pages when backendUrl is blank.
+export async function generateGeminiImage({
+  apiKey = '',
+  backendUrl = '',
+  baseUrl = '',
+  prompt = '',
+  model = 'gemini-3.1-flash-image',
+  aspectRatio = '1:1',
+  referenceImageDataUrl = '',
+  signal,
+  timeoutMs = 45000,
+} = {}) {
+  const cleanPrompt = String(prompt || '').trim();
+  if (!cleanPrompt) {
+    const err = new Error('Please enter an image prompt.');
+    err.code = 'EMPTY_PROMPT';
+    throw err;
+  }
+
+  const cleanBackend = String(backendUrl || '').trim().replace(/\/+$/, '');
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanBackend && !cleanKey) {
+    const err = new Error(
+      'Paste your Gemini API key (AIza...) in Settings → AI Providers or the Quick Key bar to generate images directly in your browser.'
+    );
+    err.code = 'MISSING_API_KEY';
+    throw err;
+  }
+
+  const allowedAspect = ['1:1', '3:2', '2:3', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+  const safeAspect = allowedAspect.includes(aspectRatio) ? aspectRatio : '1:1';
+
+  const parts = [{ text: cleanPrompt }];
+  const ref = parseDataUrlParts(referenceImageDataUrl);
+  if (ref) {
+    parts.push({ inlineData: { mimeType: ref.mimeType, data: ref.data } });
+  }
+
+  const candidates = Array.from(
+    new Set([model, ...GEMINI_IMAGE_MODELS.map((m) => m.id)].filter(Boolean))
+  );
+
+  const rootBase =
+    String(baseUrl || '').trim().replace(/\/+$/, '') ||
+    'https://generativelanguage.googleapis.com/v1beta';
+
+  if (!cleanBackend) {
+    const chk = validateHttpsEndpoint(rootBase, 'Custom API Base URL');
+    if (!chk.valid) {
+      const err = new Error(chk.reason);
+      err.code = 'INVALID_BASE_URL';
+      throw err;
+    }
+  }
+
+  let lastErr = null;
+  for (const modelId of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort);
+    const t0 = Date.now();
+
+    const payload = {
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseModalities: ['TEXT', 'IMAGE'],
+        imageConfig: { aspectRatio: safeAspect },
+      },
+    };
+
+    const target = cleanBackend
+      ? buildBackendEndpoint(cleanBackend, '/api/ai')
+      : {
+          valid: true,
+          url: `${rootBase}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(cleanKey)}`,
+        };
+    if (!target.valid) {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      const err = new Error(target.reason);
+      err.code = 'INVALID_BASE_URL';
+      throw err;
+    }
+
+    const endpointDisplay = cleanBackend
+      ? `${cleanBackend}/api/ai`
+      : `${rootBase}/models/${encodeURIComponent(modelId)}:generateContent`;
+
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (cleanBackend) {
+        payload.mode = 'image';
+        payload.model = modelId;
+        if (cleanKey) headers['X-AI-API-Key'] = cleanKey;
+      }
+
+      const res = await fetch(target.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      const { json, rawText } = await parseJsonResponse(res);
+      if (!res.ok) {
+        const apiMsg = extractApiError(json, rawText, res.status);
+        const code = classifyClientErrorCode(res.status, apiMsg);
+        const err = new Error(`${apiMsg} (HTTP ${res.status})`);
+        err.code = code;
+        err.httpStatus = res.status;
+        err.model = modelId;
+        // Auto-fallback to next active Gemini image model only if this model ID wasn't found / unsupported
+        const lower = apiMsg.toLowerCase();
+        if (res.status === 404 || lower.includes('not found') || lower.includes('is not supported')) {
+          lastErr = err;
+          continue;
+        }
+        throw err;
+      }
+
+      const outParts = json?.candidates?.[0]?.content?.parts || [];
+      const imgPart = outParts.find((p) => p?.inlineData?.data);
+      const caption = outParts
+        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+        .join(' ')
+        .trim();
+
+      if (!imgPart?.inlineData?.data) {
+        const reason =
+          json?.promptFeedback?.blockReason ||
+          json?.candidates?.[0]?.finishReason ||
+          'No image data returned';
+        const err = new Error(`Gemini did not return an image (${reason}).`);
+        err.code = 'EMPTY_IMAGE';
+        throw err;
+      }
+
+      const mimeType = imgPart.inlineData.mimeType || 'image/png';
+      return {
+        ok: true,
+        status: 'ONLINE AI',
+        mode: cleanBackend ? 'proxy' : 'direct',
+        provider: 'gemini',
+        model: modelId,
+        dataUrl: `data:${mimeType};base64,${imgPart.inlineData.data}`,
+        mimeType,
+        caption,
+        latencyMs: Date.now() - t0,
+        timestamp: new Date().toISOString(),
+      };
+    } catch (err) {
+      if (signal?.aborted) throw makeDirectFetchError(err, 'Gemini Image API', endpointDisplay, signal, timeoutMs);
+      if (err?.code === 'AUTH_ERROR' || err?.code === 'RATE_LIMITED' || err?.code === 'EMPTY_IMAGE') {
+        throw err;
+      }
+      lastErr = makeDirectFetchError(err, 'Gemini Image API', endpointDisplay, signal, timeoutMs);
+      // Do not loop across models on network/CORS/timeout failure
+      if (lastErr.code === 'CORS_OR_NETWORK' || lastErr.code === 'TIMEOUT') throw lastErr;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  throw lastErr || new Error('All Gemini image models failed.');
+}
+
