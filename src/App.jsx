@@ -5,7 +5,7 @@ import {
   Sliders, EyeOff,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, setDoc } from 'firebase/firestore';
 import {
   COLAB_PYTHON_SCRIPT, DEFAULT_COLAB_NODES, DEFAULT_SETTINGS, DEFAULT_STAR_NODES,
   LIMITS, SECRET_THEMES, STORAGE_KEYS,
@@ -14,6 +14,10 @@ import { firebaseAuth, firebaseDb, handleAuthRedirectResult } from './lib/fireba
 import {
   estimateBytes, idbClearAll, idbDelete, idbGetAll, idbPut, loadLS, saveLS,
 } from './lib/db.js';
+import {
+  EMPTY_API_KEYS, countConfiguredKeys, decryptApiKeysEnvelope,
+  encryptApiKeysEnvelope, sanitizeApiKeys,
+} from './lib/keyVault.js';
 import { generateOfflineReply } from './lib/offlineEngine.js';
 import { isSafeImgSrc, resolveAiEndpoint, stripDangerousKeys } from './lib/security.js';
 import { fetchJsonWithTimeout, useSystemVoices } from './lib/voice.js';
@@ -72,6 +76,9 @@ export default function App() {
 
   const [sessionKey, setSessionKey] = useState('');
   const [colabToken, setColabToken] = useState('');
+  const [apiKeys, setApiKeys] = useState(EMPTY_API_KEYS);
+  const [vaultMeta, setVaultMeta] = useState({ mode: 'instant', keyCount: 0, locked: false, synced: false, updatedAt: null });
+  const rawVaultDocRef = useRef(null);
 
   const [chatsMap, setChatsMap] = useState({});
   const [gallery, setGallery] = useState([]);
@@ -197,12 +204,34 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [settings.showDebugOverlay]);
 
-  const lockVaultNow = useCallback(() => {
+  const applyHydratedKeys = useCallback((raw) => {
+    const clean = sanitizeApiKeys(raw);
+    setApiKeys(clean);
+    if (clean.geminiKey) setSessionKey(clean.geminiKey);
+    if (clean.colabToken) setColabToken(clean.colabToken);
+    setSettings((prev) => {
+      const next = { ...prev };
+      if (clean.colabUrl) next.colabUrl = clean.colabUrl;
+      if (clean.proxyUrl) next.proxyUrl = clean.proxyUrl;
+      if (clean.geminiKey && prev.apiMode === 'proxy') next.apiMode = 'direct';
+      return next;
+    });
+    return countConfiguredKeys(clean);
+  }, []);
+
+  const clearAllRamSecrets = useCallback(() => {
     setSessionKey('');
     setColabToken('');
+    setApiKeys(EMPTY_API_KEYS);
+    rawVaultDocRef.current = null;
+    setVaultMeta({ mode: 'instant', keyCount: 0, locked: false, synced: false, updatedAt: null });
+  }, []);
+
+  const lockVaultNow = useCallback(() => {
+    clearAllRamSecrets();
     setLocked(true);
     logDev('SEC', 'Vault locked and RAM secrets cleared.');
-  }, [logDev]);
+  }, [clearAllRamSecrets, logDev]);
 
   useEffect(() => {
     if (!settings.pinHash || !settings.autoLockMinutes || locked) return;
@@ -221,6 +250,96 @@ export default function App() {
     };
   }, [settings.pinHash, settings.autoLockMinutes, locked, lockVaultNow]);
 
+  const autoLoadCloudApiKeys = useCallback(async (user) => {
+    if (!user || !firebaseDb) return;
+    try {
+      const snap = await getDoc(doc(firebaseDb, 'users', user.uid, 'royal_vault', 'api_keys'));
+      if (!snap.exists()) {
+        rawVaultDocRef.current = null;
+        setVaultMeta({ mode: 'instant', keyCount: 0, locked: false, synced: false, updatedAt: null });
+        return;
+      }
+      const data = snap.data();
+      rawVaultDocRef.current = data;
+      if (data.mode === 'passphrase') {
+        setVaultMeta({
+          mode: 'passphrase',
+          keyCount: data.keyCount || 0,
+          locked: true,
+          synced: true,
+          updatedAt: data.updatedAt || null,
+        });
+        logDev('KEYS', 'Encrypted Cloud API Vault detected (passphrase unlock needed).');
+        return;
+      }
+      const decoded = await decryptApiKeysEnvelope(data, user.uid);
+      const count = applyHydratedKeys(decoded);
+      setVaultMeta({
+        mode: 'instant',
+        keyCount: count,
+        locked: false,
+        synced: true,
+        updatedAt: data.updatedAt || null,
+      });
+      if (count > 0) {
+        addToast(`Auto-connected ${count} API key${count === 1 ? '' : 's'} from your Google Cloud Vault!`);
+        logDev('KEYS', `Auto-connected ${count} key(s) on login.`);
+      }
+    } catch (err) {
+      logDev('KEYS', `API Vault load skipped: ${err.message}`, 'warn');
+    }
+  }, [applyHydratedKeys, addToast, logDev]);
+
+  const handleSaveCloudApiKeys = useCallback(async (nextRaw, passphrase = '') => {
+    const clean = sanitizeApiKeys(nextRaw);
+    const count = applyHydratedKeys(clean);
+    if (!cloudUser || !firebaseDb) {
+      setVaultMeta({ mode: 'instant', keyCount: count, locked: false, synced: false, updatedAt: Date.now() });
+      addToast(`Loaded ${count} key(s) in RAM. Sign in with Google to auto-sync across devices!`);
+      return;
+    }
+    try {
+      const env = await encryptApiKeysEnvelope(clean, cloudUser.uid, passphrase);
+      await setDoc(doc(firebaseDb, 'users', cloudUser.uid, 'royal_vault', 'api_keys'), env);
+      rawVaultDocRef.current = env;
+      setVaultMeta({
+        mode: env.mode,
+        keyCount: env.keyCount,
+        locked: false,
+        synced: true,
+        updatedAt: env.updatedAt,
+      });
+      addToast(
+        env.mode === 'passphrase'
+          ? `Encrypted & synced ${env.keyCount} key(s) with passphrase!`
+          : `Saved & synced ${env.keyCount} key(s) — will auto-connect on Google Login!`
+      );
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  }, [cloudUser, applyHydratedKeys, addToast]);
+
+  const handleUnlockCloudApiKeys = useCallback(async (passphrase) => {
+    if (!cloudUser || !rawVaultDocRef.current) return;
+    const decoded = await decryptApiKeysEnvelope(rawVaultDocRef.current, cloudUser.uid, passphrase);
+    const count = applyHydratedKeys(decoded);
+    setVaultMeta((prev) => ({ ...prev, keyCount: count, locked: false }));
+    addToast(`Unlocked & connected ${count} API key(s)!`);
+  }, [cloudUser, applyHydratedKeys, addToast]);
+
+  const handleDeleteCloudApiKeys = useCallback(async () => {
+    clearAllRamSecrets();
+    if (cloudUser && firebaseDb) {
+      try {
+        await deleteDoc(doc(firebaseDb, 'users', cloudUser.uid, 'royal_vault', 'api_keys'));
+      } catch (err) {
+        addToast(err.message, 'error');
+        return;
+      }
+    }
+    addToast('Cleared saved Cloud API keys.');
+  }, [cloudUser, clearAllRamSecrets, addToast]);
+
   useEffect(() => {
     if (!firebaseAuth) {
       setCloudUser(null);
@@ -236,9 +355,14 @@ export default function App() {
       .catch((err) => addToast(err.message, 'error'));
     return onAuthStateChanged(firebaseAuth, (u) => {
       setCloudUser(u || null);
-      if (u) setGuestBypass(false);
+      if (u) {
+        setGuestBypass(false);
+        autoLoadCloudApiKeys(u);
+      } else {
+        clearAllRamSecrets();
+      }
     });
-  }, [authTick, addToast]);
+  }, [authTick, addToast, autoLoadCloudApiKeys, clearAllRamSecrets]);
 
   // Load IndexedDB workspace data (chats, gallery, storyboards, star map)
   useEffect(() => {
@@ -353,32 +477,107 @@ export default function App() {
         systemInstruction: { parts: [{ text: systemInstruction || 'You are ROYAL AI Omni-Studio.' }] },
       };
 
-      try {
-        const endpoint = resolveAiEndpoint(settings, sessionKey, { wantsImage: false });
-        const data = await fetchJsonWithTimeout(
-          endpoint,
-          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
-          signal
-        );
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || data?.text;
-        if (!text) throw new Error('Empty AI response.');
-        logDev('AI', `Live reply via ${settings.geminiModel} (${text.length} chars)`);
-        return text;
-      } catch (err) {
-        if (err?.name === 'AbortError') throw err;
-        if (settings.enableOfflineDemoAI !== false) {
-          const fallbackText = generateOfflineReply({
-            userMessage: userMessageText || prompt,
-            settings,
-          });
-          logDev('AI', `Offline Assistant reply (${err.message})`, 'warn');
-          return { text: fallbackText, engine: 'Offline Assistant' };
-        }
-        logDev('AI', `Request failed: ${err.message}`, 'error');
-        throw err;
+      const oaMsgs = [
+        { role: 'system', content: systemInstruction || 'You are ROYAL AI Omni-Studio.' },
+        ...history.map((m) => ({
+          role: m.role === 'user' ? 'user' : 'assistant',
+          content: String(m.text || '').slice(0, LIMITS.CHAT_MAX_CHARS),
+        })),
+        { role: 'user', content: String(prompt || '').slice(0, LIMITS.CHAT_MAX_CHARS) },
+      ];
+      const oaBody = (model) => JSON.stringify({
+        model,
+        messages: oaMsgs,
+        temperature: Number(settings.temperature ?? 0.85),
+        max_tokens: Number(settings.maxTokens ?? 512),
+      });
+
+      const activeGemini = (apiKeys.geminiKey || sessionKey || '').trim();
+      const attempts = [];
+      if (activeGemini) {
+        attempts.push({
+          label: `Gemini (${settings.geminiModel || 'gemini-2.5-flash'})`,
+          run: async () => {
+            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(settings.geminiModel || 'gemini-2.5-flash')}:generateContent?key=${encodeURIComponent(activeGemini)}`;
+            const data = await fetchJsonWithTimeout(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }, signal);
+            return data?.candidates?.[0]?.content?.parts?.[0]?.text || data?.text || '';
+          },
+        });
       }
+      if (apiKeys.groqKey) {
+        attempts.push({
+          label: 'Groq (llama-3.3-70b)',
+          run: async () => {
+            const data = await fetchJsonWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKeys.groqKey}` },
+              body: oaBody('llama-3.3-70b-versatile'),
+            }, signal);
+            return data?.choices?.[0]?.message?.content || '';
+          },
+        });
+      }
+      if (apiKeys.openrouterKey) {
+        attempts.push({
+          label: 'OpenRouter',
+          run: async () => {
+            const data = await fetchJsonWithTimeout('https://openrouter.ai/api/v1/chat/completions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKeys.openrouterKey}` },
+              body: oaBody('meta-llama/llama-3.3-70b-instruct:free'),
+            }, signal);
+            return data?.choices?.[0]?.message?.content || '';
+          },
+        });
+      }
+      if (apiKeys.openaiKey) {
+        attempts.push({
+          label: 'OpenAI (gpt-4o-mini)',
+          run: async () => {
+            const data = await fetchJsonWithTimeout('https://api.openai.com/v1/chat/completions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKeys.openaiKey}` },
+              body: oaBody('gpt-4o-mini'),
+            }, signal);
+            return data?.choices?.[0]?.message?.content || '';
+          },
+        });
+      }
+      if (settings.apiMode === 'proxy' || !attempts.length) {
+        attempts.push({
+          label: `Proxy (${settings.geminiModel})`,
+          run: async () => {
+            const endpoint = resolveAiEndpoint(settings, sessionKey, { wantsImage: false });
+            const data = await fetchJsonWithTimeout(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }, signal);
+            return data?.candidates?.[0]?.content?.parts?.[0]?.text || data?.text || '';
+          },
+        });
+      }
+
+      let lastErr = null;
+      for (const att of attempts) {
+        try {
+          const text = await att.run();
+          if (!text) throw new Error('Empty AI response.');
+          logDev('AI', `Live reply via ${att.label} (${text.length} chars)`);
+          return { text, engine: att.label };
+        } catch (err) {
+          if (err?.name === 'AbortError') throw err;
+          lastErr = err;
+          logDev('AI', `${att.label} failed: ${err.message}`, 'warn');
+        }
+      }
+
+      if (settings.enableOfflineDemoAI !== false) {
+        const fallbackText = generateOfflineReply({
+          userMessage: userMessageText || prompt,
+          settings,
+        });
+        return { text: fallbackText, engine: 'Offline Assistant' };
+      }
+      throw lastErr || new Error('All AI providers failed.');
     },
-    [settings, sessionKey, textQuotaUsed, logDev]
+    [settings, sessionKey, apiKeys, textQuotaUsed, logDev]
   );
 
   const runImageAI = useCallback(
@@ -536,8 +735,7 @@ export default function App() {
     setGallery([]);
     setStoryboards([]);
     setStarNodes(DEFAULT_STAR_NODES);
-    setSessionKey('');
-    setColabToken('');
+    clearAllRamSecrets();
     setSettings(DEFAULT_SETTINGS);
     setDevLogs([]);
     setRecentMoments([]);
@@ -864,8 +1062,7 @@ export default function App() {
               onLockVault={lockVaultNow}
               onClearChatsOnly={handleClearChatsOnly}
               onClearRamSecrets={() => {
-                setSessionKey('');
-                setColabToken('');
+                clearAllRamSecrets();
                 addToast('RAM API keys & Colab tokens wiped.');
               }}
               onOpenWipe={() => setWipeOpen(true)}
@@ -882,6 +1079,11 @@ export default function App() {
               setSessionKey={setSessionKey}
               colabToken={colabToken}
               setColabToken={setColabToken}
+              apiKeys={apiKeys}
+              vaultMeta={vaultMeta}
+              onSaveApiKeys={handleSaveCloudApiKeys}
+              onUnlockApiKeys={handleUnlockCloudApiKeys}
+              onDeleteApiKeys={handleDeleteCloudApiKeys}
               nodes={nodes}
               setNodes={setNodes}
               cloudUser={cloudUser}
