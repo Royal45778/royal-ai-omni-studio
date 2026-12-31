@@ -1,0 +1,30 @@
+{
+  "entities": {
+    "VaultSnapshot": {
+      "title": "Royal Vault Snapshot",
+      "description": "Per-user synced companion roster, star map nodes, and sync timestamp.",
+      "type": "object",
+      "properties": {
+        "characters": {
+          "type": "array",
+          "description": "Normalized companion character profiles (without large inline base64 images)."
+        },
+        "starNodes": {
+          "type": "array",
+          "description": "Custom and starter Star Map realm nodes."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch millisecond timestamp of the last vault push."
+        }
+      },
+      "required": ["characters", "starNodes", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/royal_vault/{docId}": {
+      "schema": "VaultSnapshot",
+      "description": "Owner-only synced vault snapshot for an authenticated user."
+    }
+  }
+}

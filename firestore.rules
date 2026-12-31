@@ -1,0 +1,31 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidSnapshot(data) {
+      return data.keys().hasAll(['characters', 'starNodes', 'updatedAt'])
+        && data.keys().hasOnly(['characters', 'starNodes', 'updatedAt'])
+        && data.characters is list
+        && data.characters.size() <= 50
+        && data.starNodes is list
+        && data.starNodes.size() <= 50
+        && data.updatedAt is number;
+    }
+
+    match /users/{userId}/royal_vault/{docId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && docId == 'snapshot'
+        && isValidSnapshot(request.resource.data);
+      allow delete: if isOwner(userId) && docId == 'snapshot';
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

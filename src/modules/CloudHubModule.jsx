@@ -1,0 +1,351 @@
+import React, { useState } from 'react';
+import {
+  Sparkles, Cloud, CloudUpload, CloudDownload, Cpu, Terminal, Trash2, Settings2,
+} from 'lucide-react';
+import {
+  getFirebaseMeta, signInAsGuest, signInWithGoogle, signOutAccount,
+} from '../lib/firebase.js';
+import { GoogleLogo } from '../components/GoogleAuthModal.jsx';
+import { isSafeImgSrc, resolveAiEndpoint, validateSafeUrl } from '../lib/security.js';
+import { fetchJsonWithTimeout } from '../lib/voice.js';
+
+export function CloudHubModule({
+  settings,
+  setSettings,
+  sessionKey,
+  setSessionKey,
+  colabToken,
+  setColabToken,
+  nodes,
+  setNodes,
+  cloudUser,
+  lastSync,
+  onPushCloud,
+  onPullCloud,
+  onOpenAuth,
+  onShowScript,
+  addToast,
+}) {
+  const [newNodeName, setNewNodeName] = useState('');
+  const [newNodeUrl, setNewNodeUrl] = useState('');
+  const [aiPing, setAiPing] = useState('');
+
+  const pingNode = async (node) => {
+    const chk = validateSafeUrl(node.url);
+    if (!chk.valid) return addToast(chk.reason, 'error');
+    const t0 = performance.now();
+    try {
+      const res = await fetchJsonWithTimeout(
+        `${chk.url}/health`,
+        { headers: colabToken ? { Authorization: `Bearer ${colabToken}` } : {} },
+        null,
+        6000
+      );
+      const ms = Math.round(performance.now() - t0);
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === node.id
+            ? { ...n, status: 'online', gpu: res.gpu || 'GPU', vram: res.vram || '—', latencyMs: ms }
+            : n
+        )
+      );
+      addToast(`${node.name} Online (${ms}ms)`);
+    } catch {
+      setNodes((prev) =>
+        prev.map((n) => (n.id === node.id ? { ...n, status: 'offline', latencyMs: null } : n))
+      );
+      addToast(`${node.name} unreachable.`, 'error');
+    }
+  };
+
+  const testGeminiPing = async () => {
+    setAiPing('Pinging...');
+    const t0 = performance.now();
+    try {
+      const endpoint = resolveAiEndpoint(settings, sessionKey, { wantsImage: false });
+      await fetchJsonWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: settings.apiMode === 'proxy' ? settings.geminiModel : undefined,
+            contents: [{ parts: [{ text: 'ping' }] }],
+          }),
+        },
+        null,
+        12000
+      );
+      setAiPing(`Online · ${Math.round(performance.now() - t0)} ms`);
+    } catch (err) {
+      setAiPing(`Offline / Key Required (${err.message})`);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="royal-glass p-5 rounded-xl border border-white/[0.08] space-y-3 text-xs">
+        <div className="font-semibold text-[#D4AF37] flex items-center gap-1.5">
+          <Sparkles className="w-4 h-4" /> Google AI Studio (Gemini API)
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => setSettings({ ...settings, apiMode: 'proxy' })}
+            className={`flex-1 py-1.5 rounded-lg border transition ${
+              settings.apiMode === 'proxy'
+                ? 'border-emerald-500 text-emerald-300 bg-emerald-500/10'
+                : 'border-white/[0.08] text-zinc-400'
+            }`}
+          >
+            Backend Proxy (/api/ai)
+          </button>
+          <button
+            onClick={() => setSettings({ ...settings, apiMode: 'direct' })}
+            className={`flex-1 py-1.5 rounded-lg border transition ${
+              settings.apiMode === 'direct'
+                ? 'border-sky-500 text-sky-300 bg-sky-500/10'
+                : 'border-white/[0.08] text-zinc-400'
+            }`}
+          >
+            RAM-Only Key
+          </button>
+        </div>
+        {settings.apiMode === 'direct' ? (
+          <input
+            type="password"
+            value={sessionKey}
+            onChange={(e) => setSessionKey(e.target.value)}
+            placeholder="Gemini API Key (RAM-only, cleared on lock/refresh)"
+            className="w-full bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-2 font-mono"
+          />
+        ) : (
+          <input
+            value={settings.proxyUrl}
+            onChange={(e) => setSettings({ ...settings, proxyUrl: e.target.value })}
+            placeholder="/api/ai"
+            className="w-full bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-2 font-mono"
+          />
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <select
+            value={settings.geminiModel}
+            onChange={(e) => setSettings({ ...settings, geminiModel: e.target.value })}
+            className="w-full bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-2"
+          >
+            <option value="gemini-2.5-flash">Text: gemini-2.5-flash</option>
+            <option value="gemini-2.5-pro">Text: gemini-2.5-pro</option>
+          </select>
+          <select
+            value={settings.imageModel || 'gemini-2.5-flash-image'}
+            onChange={(e) => setSettings({ ...settings, imageModel: e.target.value })}
+            className="w-full bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-2"
+          >
+            <option value="gemini-2.5-flash-image">Image: gemini-2.5-flash-image</option>
+            <option value="gemini-2.0-flash-exp-image-generation">Image: gemini-2.0-flash-exp</option>
+          </select>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            onClick={testGeminiPing}
+            className="px-3.5 py-1.5 rounded-lg bg-[#161B2A] border border-white/[0.08] text-sky-300"
+          >
+            Test Connection
+          </button>
+          {aiPing && <span className="font-mono text-[11px] text-zinc-400">{aiPing}</span>}
+        </div>
+      </div>
+
+      <div className="royal-glass p-5 rounded-xl border border-white/[0.08] space-y-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="font-semibold text-emerald-400 flex items-center gap-1.5">
+            <Cloud className="w-4 h-4" /> Google Login &amp; Firestore Sync
+          </div>
+          <button
+            onClick={onOpenAuth}
+            className="text-[10px] font-mono text-sky-400 hover:underline flex items-center gap-1"
+          >
+            <Settings2 className="w-3 h-3" /> {getFirebaseMeta().configured ? 'Manage' : 'Setup'}
+          </button>
+        </div>
+        <div className="p-3 rounded-lg bg-[#0B0D14] border border-white/[0.06] flex items-center gap-3">
+          {cloudUser?.photoURL && isSafeImgSrc(cloudUser.photoURL) && (
+            <img
+              src={cloudUser.photoURL}
+              alt={cloudUser.displayName || 'User'}
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded-full object-cover border border-emerald-400/50 shrink-0"
+            />
+          )}
+          <div className="min-w-0 space-y-0.5">
+            <div className={cloudUser ? 'text-emerald-400 font-semibold truncate' : 'text-zinc-300'}>
+              {cloudUser
+                ? cloudUser.displayName || cloudUser.email || `Signed in (${cloudUser.uid.slice(0, 8)}...)`
+                : getFirebaseMeta().configured
+                  ? `Ready (${getFirebaseMeta().projectId})`
+                  : 'Local Offline Mode (Firebase setup optional)'}
+            </div>
+            {cloudUser?.email && (
+              <div className="text-[10px] text-zinc-400 truncate">{cloudUser.email}</div>
+            )}
+            {lastSync && (
+              <div className="text-[10px] font-mono text-zinc-500">
+                Last sync: {new Date(lastSync).toLocaleString()}
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {!cloudUser ? (
+            <>
+              <button
+                onClick={async () => {
+                  if (!getFirebaseMeta().configured) return onOpenAuth?.();
+                  try {
+                    const res = await signInWithGoogle();
+                    if (res.user) addToast(`Signed in as ${res.user.displayName || res.user.email}!`);
+                  } catch (e) {
+                    addToast(e.message, 'error');
+                  }
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-zinc-100 text-zinc-900 font-semibold flex items-center gap-2 transition"
+              >
+                <GoogleLogo className="w-3.5 h-3.5" /> Sign in with Google
+              </button>
+              <button
+                onClick={async () => {
+                  if (!getFirebaseMeta().configured) return onOpenAuth?.();
+                  try {
+                    await signInAsGuest();
+                    addToast('Signed in as Guest.');
+                  } catch (e) {
+                    addToast(e.message, 'error');
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#161B2A] border border-white/[0.08] text-zinc-300"
+              >
+                Guest Auth
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={onPushCloud}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white flex items-center gap-1"
+              >
+                <CloudUpload className="w-3.5 h-3.5" /> Push Vault
+              </button>
+              <button
+                onClick={onPullCloud}
+                className="px-3 py-1.5 rounded-lg bg-[#161B2A] flex items-center gap-1"
+              >
+                <CloudDownload className="w-3.5 h-3.5" /> Pull Vault
+              </button>
+              <button
+                onClick={() => signOutAccount().then(() => addToast('Signed out.'))}
+                className="px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-300"
+              >
+                Sign Out
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="lg:col-span-2 royal-glass p-5 rounded-xl border border-white/[0.08] space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-sky-400 flex items-center gap-1.5">
+            <Cpu className="w-4 h-4" /> Google Cloud Colab GPU Pool
+          </span>
+          <button
+            onClick={onShowScript}
+            className="px-3 py-1.5 rounded-lg bg-[#D4AF37] text-[#05060A] font-semibold flex items-center gap-1"
+          >
+            <Terminal className="w-3.5 h-3.5" /> Copy Colab Setup Script
+          </button>
+        </div>
+        <input
+          type="password"
+          value={colabToken}
+          onChange={(e) => setColabToken(e.target.value)}
+          placeholder="Colab Bearer Token (RAM-only)"
+          className="w-full max-w-md bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-2 font-mono"
+        />
+        <div className="space-y-2">
+          {nodes.map((n) => (
+            <div
+              key={n.id}
+              className="p-3 rounded-lg bg-[#0B0D14] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2"
+            >
+              <div>
+                <div className="font-semibold text-zinc-200">
+                  {n.name}{' '}
+                  <span
+                    className={`ml-2 text-[10px] font-mono ${
+                      n.status === 'online' ? 'text-emerald-400' : 'text-zinc-500'
+                    }`}
+                  >
+                    ● {n.status}
+                    {n.latencyMs != null ? ` (${n.latencyMs}ms)` : ''}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-zinc-500">{n.url}</div>
+              </div>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={() => pingNode(n)}
+                  className="px-2.5 py-1 rounded bg-[#161B2A] text-sky-300"
+                >
+                  Ping /health
+                </button>
+                <button
+                  onClick={() => setNodes((p) => p.filter((x) => x.id !== n.id))}
+                  className="p-1.5 rounded bg-[#161B2A] text-zinc-400 hover:text-rose-400"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-2 pt-2">
+          <input
+            value={newNodeName}
+            onChange={(e) => setNewNodeName(e.target.value)}
+            placeholder="Node name"
+            className="bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-1.5"
+          />
+          <input
+            value={newNodeUrl}
+            onChange={(e) => setNewNodeUrl(e.target.value)}
+            placeholder="https://xxx.trycloudflare.com"
+            className="flex-1 min-w-[200px] bg-[#0B0D14] border border-white/[0.08] rounded-lg px-3 py-1.5 font-mono"
+          />
+          <button
+            onClick={() => {
+              const chk = validateSafeUrl(newNodeUrl);
+              if (!chk.valid) return addToast(chk.reason, 'error');
+              setNodes((p) => [
+                ...p,
+                {
+                  id: `colab-${Date.now()}`,
+                  name: newNodeName.trim() || 'Colab Node',
+                  url: chk.url,
+                  status: 'offline',
+                  gpu: '—',
+                  vram: '—',
+                  active: true,
+                },
+              ]);
+              setNewNodeName('');
+              setNewNodeUrl('');
+              addToast('HTTPS node added.');
+            }}
+            className="px-4 py-1.5 rounded-lg bg-sky-600 text-white font-semibold"
+          >
+            + Add Node
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
